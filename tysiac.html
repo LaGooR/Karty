@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tysiąc – gra w karty z komputerem</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: "Segoe UI", system-ui, sans-serif; color: #fff;
+    background: radial-gradient(circle at 50% 35%, #2f8a52, #155a32 70%, #0d4024); user-select: none; }
+  #top { position: fixed; top: 0; left: 0; right: 0; min-height: 52px; display: flex; align-items: center; gap: 6px 8px; padding: 7px 12px; background: rgba(0,0,0,.22); z-index: 50; flex-wrap: wrap; }
+  #top h1 { font-size: 19px; margin: 0 8px 0 0; white-space: nowrap; }
+  .btn { background: rgba(255,255,255,.12); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 9px; padding: 6px 11px; font-weight: 700; font-size: 14px; cursor: pointer; white-space: nowrap; font-family: inherit; }
+  .btn:hover { background: rgba(255,255,255,.22); }
+  .btn.on, .btn.main { background: #ffd54a; color: #1d2b14; border-color: #ffd54a; }
+  .btn:disabled { opacity: .35; cursor: default; }
+  .btn.big { font-size: 17px; padding: 9px 16px; }
+  #table { position: fixed; left: 0; right: 0; top: 52px; bottom: 0; }
+  .card { position: absolute; border-radius: 9px; background: #fffdf7; box-shadow: 0 2px 6px rgba(0,0,0,.35); transition: left .35s ease, top .35s ease, transform .2s ease, opacity .3s, width .3s, height .3s; overflow: hidden; }
+  .card.back { background: repeating-linear-gradient(45deg, #8f2431 0 6px, #a82c3b 6px 12px); border: 3px solid #fffdf7; }
+  .card.back::after { content: ''; position: absolute; inset: 4px; border: 2px solid rgba(255,255,255,.35); border-radius: 5px; }
+  .card .c { position: absolute; left: 4%; top: 3%; line-height: .95; font-weight: 800; text-align: center; z-index: 2; }
+  .card .c2 { position: absolute; right: 4%; bottom: 3%; line-height: .95; font-weight: 800; text-align: center; transform: rotate(180deg); z-index: 2; }
+  .card svg { display: inline-block; vertical-align: top; }
+  .card .mid { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .card.red { color: #d22b2b; } .card.blk { color: #1b1d24; }
+  .card.mine { cursor: pointer; }
+  .card.mine.ok:hover { transform: translateY(-14px); }
+  .card.mine.no { filter: brightness(.6) saturate(.6); cursor: not-allowed; }
+  .card.pick { transform: translateY(-22px); box-shadow: 0 0 0 4px #4fc3ff, 0 0 20px #4fc3ff; }
+  .card .meld { position: absolute; right: 5%; top: 30%; z-index: 3; background: #ffd54a; color: #1d2b14; border-radius: 9px; font-size: 12px; font-weight: 800; padding: 1px 5px; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+  .card.hint { box-shadow: 0 0 0 4px #ffe066, 0 0 22px #ffe066; }
+  .seat { position: absolute; text-align: center; font-weight: 700; font-size: 15px; text-shadow: 0 1px 2px rgba(0,0,0,.5); transform: translateX(-50%); white-space: nowrap; z-index: 400; }
+  .seat .nm { font-size: 17px; }
+  .seat .sc { color: #ffe08a; }
+  .seat.turn .nm::before { content: '▶ '; color: #ffd54a; }
+  .bubble { position: absolute; transform: translateX(-50%); background: #fffdf7; color: #1b1d24; border-radius: 14px; padding: 5px 12px; font-weight: 800; font-size: 16px; box-shadow: 0 3px 10px rgba(0,0,0,.4); z-index: 500; white-space: nowrap; animation: pop .25s; }
+  .bubble.pas { color: #888; } .bubble.meld { background: #ffd54a; }
+  @keyframes pop { from { transform: translateX(-50%) scale(.5); opacity: 0; } }
+  #panel { position: absolute; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; z-index: 600;
+    background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.2); border-radius: 14px; padding: 9px 14px; max-width: 94%; }
+  #panel .msg { font-weight: 700; font-size: 15px; margin-right: 4px; }
+  #panel select { font: inherit; font-weight: 700; padding: 6px; border-radius: 8px; }
+  #info { position: absolute; left: 12px; top: 38%; background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.2); border-radius: 14px; padding: 9px 13px; font-size: 14px; line-height: 1.5; z-index: 300; }
+  #info b { color: #ffe08a; }
+  #trump { font-size: 22px; vertical-align: middle; }
+  #sheet { position: absolute; right: 10px; top: 10px; width: 250px; max-height: calc(100% - 20px); overflow: auto; background: rgba(0,0,0,.3); border: 1px solid rgba(255,255,255,.2); border-radius: 14px; padding: 10px; z-index: 300; font-size: 14px; }
+  #sheet h3 { margin: 0 0 6px; font-size: 15px; letter-spacing: .5px; }
+  #sheet table { width: 100%; border-collapse: collapse; }
+  #sheet td, #sheet th { padding: 3px 4px; text-align: right; border-bottom: 1px solid rgba(255,255,255,.1); }
+  #sheet th { color: #bfe3c9; font-size: 12px; }
+  #sheet td.k { text-align: left; color: #bfe3c9; font-size: 12px; }
+  #sheet tr.row { cursor: pointer; } #sheet tr.row:hover td { background: rgba(255,255,255,.12); }
+  .mc { display: inline-block; background: #fffdf7; border-radius: 5px; padding: 1px 4px; margin: 1px; font-weight: 800; font-size: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.3); min-width: 30px; text-align: center; }
+  .mc.r { color: #d22b2b; } .mc.b { color: #1b1d24; } .mc.win { outline: 3px solid #ffd54a; } .mc.dn { background: #a82c3b; color: transparent; }
+  .hist { text-align: left; font-size: 14px; line-height: 1.5; min-width: min(720px, 86vw); }
+  .hist h3 { margin: 14px 0 4px; font-size: 16px; color: #ffe08a; }
+  .hist table { border-collapse: collapse; width: 100%; } .hist td, .hist th { padding: 4px 6px; border-bottom: 1px solid rgba(255,255,255,.12); vertical-align: middle; }
+  .hist th { color: #bfe3c9; font-size: 12px; text-align: left; }
+  .hnav { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; margin-bottom: 8px; }
+  #sheet tr.tot td { font-weight: 800; font-size: 16px; color: #ffe08a; border: 0; }
+  .neg { color: #ff9a9a; } .made { color: #9dffa9; }
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: center; justify-content: center; z-index: 900; }
+  .box { background: #1f6b3f; border: 2px solid rgba(255,255,255,.3); border-radius: 18px; padding: 22px 26px; text-align: center; max-width: 92%; max-height: 92%; overflow: auto; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  .box h2 { margin: 0 0 10px; font-size: 26px; }
+  .rules { text-align: left; font-size: 15px; line-height: 1.65; color: #e2efe5; max-width: 620px; }
+  .rules table { border-collapse: collapse; margin: 4px 0 8px; } .rules td { padding: 1px 10px 1px 0; }
+  .res td, .res th { padding: 5px 10px; } .res th { color: #bfe3c9; }
+  #toast { position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%); background: rgba(0,0,0,.8); padding: 10px 18px; border-radius: 12px; font-weight: 700; display: none; z-index: 950; }
+  @media (max-width: 900px) { #sheet { width: 190px; font-size: 12px; } }
+</style>
+</head>
+<body>
+<div id="top">
+  <h1>🃏 Tysiąc</h1>
+  <button class="btn" id="n2">1 przeciwnik</button>
+  <button class="btn" id="n3">2 przeciwników</button>
+  <span style="opacity:.6">|</span>
+  <button class="btn" id="newBtn">🔄 Nowa gra</button>
+  <button class="btn" id="histBtn" title="Historia rozdań: licytacja, musik, wszystkie lewy">📜 Historia</button>
+  <button class="btn" id="rulesBtn">❔ Zasady</button>
+  <label class="btn" style="display:inline-flex;gap:6px;align-items:center" title="Jak bardzo komputer ryzykuje w licytacji">🤖 <select id="style" style="font:inherit;font-weight:700;border-radius:6px"><option value="ostrozny">ostrożny</option><option value="normalny" selected>normalny</option><option value="odwazny">odważny</option></select></label>
+  <label class="btn" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="fast"> szybciej</label>
+  <label class="btn" style="display:inline-flex;gap:6px;align-items:center" title="Włączone: grający może zameldować już w pierwszym wyjściu. Wyłączone: meldować można dopiero po wzięciu lewy."><input type="checkbox" id="firstMeld" checked> 💍 meldunek od 1. lewy</label>
+  <span style="display:inline-flex;gap:4px;align-items:center"><button class="btn" id="zoomOut" title="Mniejsze karty">➖</button><span id="zoomLbl" style="font-weight:800;min-width:44px;text-align:center">100%</span><button class="btn" id="zoomIn" title="Większe karty">➕</button></span>
+  <a class="btn" id="solLink" href="index.html" style="text-decoration:none" title="Pasjanse">🂡 Pasjanse</a>
+</div>
+<div id="table">
+  <div id="sheet"></div>
+  <div id="info"></div>
+  <div id="panel" style="display:none"></div>
+</div>
+<div class="overlay" id="ov"><div class="box" id="ovBox"></div></div>
+<div id="toast"></div>
+
+<script>
+const SUITS = ['♠', '♥', '♦', '♣'], RED = [false, true, true, false];
+const RANKS = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'D', 'K'];
+// rozkład symboli na kartach 2–10 (x, y w ułamkach karty) – jak na prawdziwej talii
+const PIPS = {
+  2: [[.5, .22], [.5, .78]], 3: [[.5, .22], [.5, .5], [.5, .78]],
+  4: [[.35, .22], [.65, .22], [.35, .78], [.65, .78]], 5: [[.35, .22], [.65, .22], [.5, .5], [.35, .78], [.65, .78]],
+  6: [[.35, .22], [.65, .22], [.35, .5], [.65, .5], [.35, .78], [.65, .78]],
+  7: [[.35, .22], [.65, .22], [.5, .35], [.35, .5], [.65, .5], [.35, .78], [.65, .78]],
+  8: [[.35, .22], [.65, .22], [.5, .35], [.35, .5], [.65, .5], [.5, .65], [.35, .78], [.65, .78]],
+  9: [[.35, .22], [.65, .22], [.35, .4], [.65, .4], [.5, .5], [.35, .6], [.65, .6], [.35, .78], [.65, .78]],
+  10: [[.35, .22], [.65, .22], [.5, .3], [.35, .4], [.65, .4], [.35, .6], [.65, .6], [.5, .7], [.35, .78], [.65, .78]]
+};
+// symbol koloru jako SVG (ostry w każdym rozmiarze)
+const SUIT_PATH = [
+  'M50 8 C38 30 14 42 14 62 C14 78 34 84 46 72 C44 82 40 90 34 94 L66 94 C60 90 56 82 54 72 C66 84 86 78 86 62 C86 42 62 30 50 8Z',       // ♠
+  'M50 92 C34 76 10 60 10 38 C10 22 22 12 34 12 C42 12 48 18 50 24 C52 18 58 12 66 12 C78 12 90 22 90 38 C90 60 66 76 50 92Z',          // ♥
+  'M50 6 L84 50 L50 94 L16 50Z',                                                                                                       // ♦
+  'M50 8 C62 8 70 18 70 28 C70 34 68 38 64 42 C68 40 72 38 76 38 C88 38 94 48 94 58 C94 70 84 78 74 78 C64 78 56 72 54 66 C55 78 58 86 66 94 L34 94 C42 86 45 78 46 66 C44 72 36 78 26 78 C16 78 6 70 6 58 C6 48 12 38 24 38 C28 38 32 40 36 42 C32 38 30 34 30 28 C30 18 38 8 50 8Z'   // ♣
+];
+const suitSVG = (s, size, extra = '') => `<svg viewBox="0 0 100 100" width="${size}" height="${size}" style="${extra}"><path d="${SUIT_PATH[s]}" fill="currentColor"/></svg>`;
+// figury: król (korona, broda), dama (diadem, długie włosy), walet (czapka z piórem) – górna połowa i jej obrócona kopia
+function faceSVG(r, s) {
+  const red = RED[s], robe = red ? '#c62f2f' : '#22407a', robe2 = red ? '#2b5fa8' : '#b83232', gold = '#e8b931', skin = '#f4d3b5', ink = '#1b1d24';
+  let head = '';
+  if (r === 13) head = `<path d="M37 31 L37 19 L43 25 L50 15 L57 25 L63 19 L63 31Z" fill="${gold}" stroke="${ink}" stroke-width="1"/>
+      <circle cx="50" cy="40" r="10" fill="${skin}" stroke="${ink}" stroke-width="1"/>
+      <path d="M41 43 C42 56 58 56 59 43 C56 49 44 49 41 43Z" fill="#8a6a4a" stroke="${ink}" stroke-width=".8"/>`;
+  else if (r === 12) head = `<path d="M38 33 C35 50 36 58 33 64 L42 60 L42 40Z M62 33 C65 50 64 58 67 64 L58 60 L58 40Z" fill="#b5651d" stroke="${ink}" stroke-width=".8"/>
+      <circle cx="50" cy="40" r="10" fill="${skin}" stroke="${ink}" stroke-width="1"/>
+      <path d="M40 31 Q50 22 60 31 Q50 27 40 31Z" fill="${gold}" stroke="${ink}" stroke-width=".8"/><circle cx="50" cy="25" r="2.2" fill="${robe2}"/>`;
+  else head = `<circle cx="50" cy="40" r="10" fill="${skin}" stroke="${ink}" stroke-width="1"/>
+      <path d="M38 34 Q50 20 63 32 L66 34 L38 35Z" fill="${robe2}" stroke="${ink}" stroke-width="1"/>
+      <path d="M63 32 Q74 20 70 12 Q66 22 60 28" fill="none" stroke="${gold}" stroke-width="2.4" stroke-linecap="round"/>`;
+  const face = `<circle cx="46.5" cy="40" r="1.2" fill="${ink}"/><circle cx="53.5" cy="40" r="1.2" fill="${ink}"/><path d="M47 45 Q50 47 53 45" stroke="${ink}" stroke-width=".9" fill="none"/>`;
+  const body = `<path d="M30 70 L34 56 Q50 50 66 56 L70 70Z" fill="${robe}" stroke="${ink}" stroke-width="1"/>
+      <path d="M44 53 L50 70 L56 53" fill="${gold}" stroke="${ink}" stroke-width=".8"/>
+      <g transform="translate(60 58) scale(.09)"><path d="${SUIT_PATH[s]}" fill="${red ? '#fff' : gold}"/></g>`;
+  const half = `<g>${body}${head}${face}</g>`;
+  return `<svg viewBox="0 0 100 140" width="100%" height="100%" style="position:absolute;inset:0">
+    <rect x="21" y="17" width="58" height="106" rx="4" fill="#fff8e7" stroke="${robe}" stroke-width="2"/>
+    <clipPath id="cp${r}${s}"><rect x="22" y="18" width="56" height="104" rx="3"/></clipPath>
+    <g clip-path="url(#cp${r}${s})">${half}<g transform="rotate(180 50 70)">${half}</g></g>
+    <line x1="22" y1="70" x2="78" y2="70" stroke="${robe}" stroke-width="1" opacity=".5"/></svg>`;
+}
+function cardFace(c, CW) {
+  const f = CW * 0.17;
+  const corner = `<div class="c" style="font-size:${f}px">${RANKS[c.r]}<br>${suitSVG(c.s, f * 0.85)}</div><div class="c2" style="font-size:${f}px">${RANKS[c.r]}<br>${suitSVG(c.s, f * 0.85)}</div>`;
+  if (c.r >= 11) return faceSVG(c.r, c.s) + corner;
+  if (c.r === 1) return `<div class="mid">${suitSVG(c.s, CW * 0.55, 'filter:drop-shadow(0 1px 1px rgba(0,0,0,.25))')}</div>` + corner;
+  const p = CW * (c.r >= 9 ? 0.165 : 0.185);
+  return PIPS[c.r].map(([x, y]) => `<div style="position:absolute;left:${x * 100}%;top:${y * 100}%;transform:translate(-50%,-50%)${y > .5 ? ' rotate(180deg)' : ''};line-height:0">${suitSVG(c.s, p)}</div>`).join('') + corner;
+}
+// ============================================================
+// TYSIĄC – zasady i komputerowi przeciwnicy
+// karta: { s: kolor 0♠ 1♥ 2♦ 3♣, r: 1 = A, 9, 10, 11 = J, 12 = D, 13 = K, id }
+// ============================================================
+const T_RANKS = [9, 10, 11, 12, 13, 1];
+const STR = { 9: 1, 11: 2, 12: 3, 13: 4, 10: 5, 1: 6 };          // siła: A > 10 > K > D > J > 9
+const PTS = { 9: 0, 11: 2, 12: 3, 13: 4, 10: 10, 1: 11 };
+const MELD = [40, 100, 80, 60];                                  // ♠ 40, ♥ 100, ♦ 80, ♣ 60
+const SUIT_NAME = ['pik', 'kier', 'karo', 'trefl'];
+const cardPts = cs => cs.reduce((a, c) => a + PTS[c.r], 0);
+const round10 = x => Math.round(x / 10) * 10;
+function tDeck(rand = Math.random) {
+  const d = []; for (let s = 0; s < 4; s++) for (const r of T_RANKS) d.push({ s, r, id: s * 14 + r });
+  for (let i = d.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [d[i], d[j]] = [d[j], d[i]]; }
+  return d;
+}
+const sortHand = h => h.sort((a, b) => a.s - b.s || STR[b.r] - STR[a.r]);
+const meldsIn = h => [0, 1, 2, 3].filter(s => h.some(c => c.s === s && c.r === 13) && h.some(c => c.s === s && c.r === 12));
+const maxBidFor = h => 120 + meldsIn(h).reduce((a, s) => a + MELD[s], 0);
+
+// ---------- mecz i rozdanie ----------
+function newMatch(n, names) {
+  return { n, names, scores: Array(n).fill(0), dealer: Math.floor(Math.random() * n), history: [], over: false, winner: null, R: null };
+}
+function newRound(M, rand) {
+  const n = M.n, d = tDeck(rand), per = n === 3 ? 7 : 10;
+  const hands = []; for (let p = 0; p < n; p++) hands.push(sortHand(d.splice(0, per)));
+  const start = (M.dealer + 1) % n;
+  const R = { phase: 'bid', hands, musik: d, bids: Array(n).fill(null), passed: Array(n).fill(false), curBid: 100, bidder: start, turn: (start + 1) % n,
+    contract: 0, trump: null, melds: [...Array(n)].map(() => []), taken: [...Array(n)].map(() => []), discard: [], trick: [], leader: null, lastTrick: null, tricks: 0, log: [] };
+  R.bids[start] = 100;
+  // historia rozdania: karty na początku, licytacja, lewy
+  R.hist = { dealer: M.dealer, hands: hands.map(h => h.map(c => ({ ...c }))), musik: d.map(c => ({ ...c })), bidLog: [{ p: start, v: 100 }], gives: [], tricks: [] };
+  R.log.push(`${M.names[start]}: 100 (obowiązkowo)`);
+  M.R = R;
+  return R;
+}
+// licytacja: value = 0 → pas
+function canBid(M, p, v) { const R = M.R; return R.phase === 'bid' && R.turn === p && v > R.curBid && v % 10 === 0 && v <= maxBidFor(R.hands[p]); }
+function doBid(M, p, v) {
+  const R = M.R;
+  if (R.phase !== 'bid' || R.turn !== p) return false;
+  if (v) { if (!canBid(M, p, v)) return false; R.curBid = v; R.bidder = p; R.bids[p] = v; R.log.push(`${M.names[p]}: ${v}`); }
+  else { R.passed[p] = true; R.bids[p] = 'pas'; R.log.push(`${M.names[p]}: pas`); }
+  if (R.hist) R.hist.bidLog.push({ p, v });
+  const active = [...Array(M.n).keys()].filter(q => !R.passed[q]);
+  if (active.length === 1 || (active.length === 0)) {
+    // koniec licytacji
+    R.contract = R.curBid; R.phase = 'musik'; R.turn = R.bidder;
+    R.log.push(`Licytację wygrywa ${M.names[R.bidder]} (${R.curBid})`);
+    return true;
+  }
+  let q = R.turn; do q = (q + 1) % M.n; while (R.passed[q]);
+  R.turn = q;
+  return true;
+}
+// musik: grający bierze karty z musiku
+function takeMusik(M) {
+  const R = M.R; if (R.phase !== 'musik') return false;
+  R.hands[R.bidder].push(...R.musik); sortHand(R.hands[R.bidder]);
+  R.musikShown = R.musik.slice(); R.musik = [];
+  R.phase = M.n === 3 ? 'give' : 'discard';
+  R.give = [];
+  return true;
+}
+// 3 graczy: grający oddaje po 1 karcie każdemu przeciwnikowi; 2 graczy: odkłada 4 karty (liczą się dla niego)
+function giveCard(M, cardId, to) {
+  const R = M.R, b = R.bidder, h = R.hands[b];
+  const i = h.findIndex(c => c.id === cardId); if (i < 0) return false;
+  if (R.phase === 'give') {
+    if (to === b || R.give.includes(to)) return false;
+    const c = h.splice(i, 1)[0]; R.hands[to].push(c); sortHand(R.hands[to]); R.give.push(to);
+    if (R.hist) R.hist.gives.push({ c: { ...c }, to });
+    if (R.give.length === 2) { R.phase = 'declare'; }
+    return true;
+  }
+  if (R.phase === 'discard') {
+    R.discard.push(h.splice(i, 1)[0]);
+    if (R.discard.length === 4) R.phase = 'declare';
+    return true;
+  }
+  return false;
+}
+function declare(M, v) {
+  const R = M.R; if (R.phase !== 'declare') return false;
+  if (v < R.curBid || v % 10 || v > Math.max(R.curBid, maxBidFor(R.hands[R.bidder]))) return false;
+  R.contract = v; R.phase = 'play'; R.leader = R.bidder; R.turn = R.bidder;
+  R.log.push(`${M.names[R.bidder]} gra za ${v}`);
+  return true;
+}
+// ---------- rozgrywka ----------
+function trickWinner(trick, trump) {
+  const led = trick[0].c.s;
+  let best = trick[0];
+  for (const t of trick.slice(1)) {
+    const c = t.c, b = best.c;
+    if (c.s === b.s) { if (STR[c.r] > STR[b.r]) best = t; }
+    else if (c.s === trump) best = t;
+  }
+  return best;
+}
+// karty, którymi wolno zagrać: do koloru (i przebić, jeśli się da); bez koloru – atut (przebić atut, jeśli się da); inaczej dowolna
+function legalCards(R, p) {
+  const h = R.hands[p];
+  if (!R.trick.length) return h.slice();
+  const led = R.trick[0].c.s, win = trickWinner(R.trick, R.trump).c;
+  const same = h.filter(c => c.s === led);
+  if (same.length) {
+    if (win.s !== led) return same;                         // lewa już przebita atutem – byle do koloru
+    const higher = same.filter(c => STR[c.r] > STR[win.r]);
+    return higher.length ? higher : same;
+  }
+  if (R.trump !== null) {
+    const tr = h.filter(c => c.s === R.trump);
+    if (tr.length) {
+      if (win.s === R.trump) { const hi = tr.filter(c => STR[c.r] > STR[win.r]); return hi.length ? hi : tr; }
+      return tr;
+    }
+  }
+  return h.slice();
+}
+// meldować wolno, wychodząc; w 1. lewie tylko przy opcji „meldunek od pierwszej lewy” (inaczej – po wzięciu lewy)
+const canMeldNow = (R, p) => R.taken[p].length > 0 || R.firstMeld !== false;
+// czy zagranie tej karty to meldunek
+function isMeld(R, p, c) {
+  return !R.trick.length && (c.r === 12 || c.r === 13) && canMeldNow(R, p) && !R.melds[p].includes(c.s) &&
+    R.hands[p].some(x => x.s === c.s && x.r === (c.r === 12 ? 13 : 12));
+}
+function playCard(M, p, cardId) {
+  const R = M.R; if (R.phase !== 'play' || R.turn !== p) return null;
+  const c = legalCards(R, p).find(x => x.id === cardId); if (!c) return null;
+  let meld = null;
+  if (isMeld(R, p, c)) { R.melds[p].push(c.s); R.trump = c.s; meld = c.s; R.trickMeld = c.s; R.log.push(`${M.names[p]}: meldunek ${SUIT_NAME[c.s]} (${MELD[c.s]})`); }
+  R.hands[p].splice(R.hands[p].indexOf(c), 1);
+  R.trick.push({ p, c });
+  if (R.trick.length < M.n) { R.turn = (p + 1) % M.n; return { meld }; }
+  const w = trickWinner(R.trick, R.trump).p;
+  R.lastTrick = { cards: R.trick.slice(), winner: w };
+  if (R.hist) R.hist.tricks.push({ cards: R.trick.map(t => ({ p: t.p, c: { ...t.c } })), winner: w, pts: cardPts(R.trick.map(t => t.c)), meld: R.trickMeld ?? null, trump: R.trump });
+  R.trickMeld = null;
+  R.taken[w].push(...R.trick.map(t => t.c));
+  R.trick = []; R.tricks++; R.leader = w; R.turn = w;
+  if (!R.hands[w].length) endRound(M);
+  return { meld, trickWinner: w };
+}
+function roundPoints(R, p) { return cardPts(R.taken[p]) + R.melds[p].reduce((a, s) => a + MELD[s], 0) + (p === R.bidder ? cardPts(R.discard) : 0); }
+function endRound(M) {
+  const R = M.R, n = M.n, pts = [], gains = [];
+  for (let p = 0; p < n; p++) pts.push(roundPoints(R, p));
+  const made = pts[R.bidder] >= R.contract;
+  for (let p = 0; p < n; p++) {
+    if (p === R.bidder) gains.push(made ? R.contract : -R.contract);
+    else gains.push(M.scores[p] >= 800 ? 0 : round10(pts[p]));         // „na beczce” (800+) punkty liczą się tylko z wygranej gry
+  }
+  for (let p = 0; p < n; p++) { M.scores[p] += gains[p]; if (p !== R.bidder && M.scores[p] >= 1000) M.scores[p] = 990; }
+  M.history.push({ bidder: R.bidder, contract: R.contract, made, pts, gains, scores: M.scores.slice(),
+    detail: R.hist ? { ...R.hist, discard: R.discard.map(c => ({ ...c })), melds: R.melds.map(m => m.slice()), bid: R.curBid, aiInfo: R.aiInfo || null } : null });
+  R.phase = 'end'; R.result = { pts, gains, made };
+  const top = Math.max(...M.scores);
+  if (top >= 1000) { M.over = true; M.winner = M.scores.indexOf(top); }
+  M.dealer = (M.dealer + 1) % n;
+}
+
+// ============================================================
+// KOMPUTER
+// ============================================================
+// ocena ręki: ile punktów spodziewa się zdobyć grający (karty + meldunki + musik)
+function handValue(h, n, withMusik = true) {
+  let v = 0;
+  for (let s = 0; s < 4; s++) {
+    const cs = h.filter(c => c.s === s), has = r => cs.some(c => c.r === r);
+    if (has(1)) v += 15;
+    if (has(10)) v += has(1) ? 12 : cs.length >= 3 ? 7 : 3;
+    if (has(13) && has(12)) v += MELD[s] * 0.85 + 6;
+    else { if (has(13)) v += has(1) && has(10) ? 5 : 2; if (has(12)) v += 1; }
+    if (cs.length >= 4) v += 4 * (cs.length - 3);
+  }
+  if (withMusik) v += n === 3 ? 18 : 24;
+  return v;
+}
+// licytacja komputera
+function aiBidOld(M, p, risk = 0) {
+  const R = M.R, h = R.hands[p];
+  const est = handValue(h, M.n) - 10 + risk;
+  const next = R.curBid + 10;
+  if (next <= maxBidFor(h) && next <= est) return next;
+  return 0;
+}
+// po musiku: które karty oddać / odłożyć – te najmniej warte do trzymania
+function keepValue(h, c) {
+  const cs = h.filter(x => x.s === c.s), has = r => cs.some(x => x.r === r);
+  let v = PTS[c.r] + STR[c.r];
+  if ((c.r === 13 && has(12)) || (c.r === 12 && has(13))) v += 60 + MELD[c.s] / 4;
+  if (c.r === 1) v += 30;
+  if (c.r === 10 && has(1)) v += 20;
+  v += cs.length * 3;                                    // długie kolory trzymamy
+  return v;
+}
+function aiGive(M) {                                     // zwraca [cardId, to]
+  const R = M.R, b = R.bidder, h = R.hands[b];
+  const sorted = h.slice().sort((x, y) => keepValue(h, x) - keepValue(h, y));
+  if (R.phase === 'discard') return [sorted[0].id, null];
+  const to = [...Array(M.n).keys()].find(q => q !== b && !R.give.includes(q));
+  // słabszą kartę dajemy temu, kto ma więcej punktów
+  return [sorted[0].id, to];
+}
+function aiDeclareOld(M) {
+  const R = M.R, h = R.hands[R.bidder];
+  const est = handValue(h, M.n, false) + (M.n === 2 ? cardPts(R.discard) : 0) - 12;
+  let v = R.curBid; while (v + 10 <= est && v + 10 <= maxBidFor(h)) v += 10;
+  return v;
+}
+// zagranie komputera
+function aiPlay(M, p) {
+  const R = M.R, h = R.hands[p], legal = legalCards(R, p);
+  const seen = new Set(); M.history; // karty już zagrane (pamięć komputera)
+  const played = []; for (let q = 0; q < M.n; q++) played.push(...R.taken[q]); R.trick.forEach(t => played.push(t.c));
+  const gone = c => played.some(x => x.s === c.s && x.r === c.r);
+  // czy karta jest najwyższą jeszcze w grze w swoim kolorze
+  const top = c => T_RANKS.filter(r => STR[r] > STR[c.r]).every(r => gone({ s: c.s, r }) || h.some(x => x.s === c.s && x.r === r));
+  const breaksMeld = c => (c.r === 13 || c.r === 12) && !R.melds[p].includes(c.s) && h.some(x => x.s === c.s && x.r === (c.r === 13 ? 12 : 13));
+  const cheap = arr => arr.slice().sort((a, b) => (breaksMeld(a) - breaksMeld(b)) || PTS[a.r] - PTS[b.r] || STR[a.r] - STR[b.r])[0];
+  const isDef = q => q !== R.bidder;
+  if (!R.trick.length) {
+    // wyjście: meldunek (najwyższy) → pewne karty → atut, gdy mamy najwyższy → najtańsza karta
+    const melds = canMeldNow(R, p) ? meldsIn(h).filter(s => !R.melds[p].includes(s)) : [];
+    if (melds.length) { const s = melds.sort((a, b) => MELD[b] - MELD[a])[0]; return h.find(c => c.s === s && c.r === 12).id; }
+    const sure = legal.filter(c => top(c) && !breaksMeld(c) && (R.trump === null || c.s === R.trump || !opponentsVoidRisk(R, p, c)));
+    if (sure.length) return sure.sort((a, b) => PTS[b.r] - PTS[a.r])[0].id;
+    return cheap(legal).id;
+  }
+  const best = trickWinner(R.trick, R.trump), last = R.trick.length === M.n - 1;
+  const trickPts = cardPts(R.trick.map(t => t.c));
+  const winners = legal.filter(c => trickWinner([...R.trick, { p, c }], R.trump).p === p);
+  const friendWins = isDef(p) && isDef(best.p) && best.p !== p;
+  if (friendWins && (last || top(best.c))) {
+    // partner (drugi obrońca) bierze – dorzuć punkty, ale nie z meldunku
+    const give = legal.filter(c => !breaksMeld(c) && !(c.r === 1 && !last)).sort((a, b) => PTS[b.r] - PTS[a.r]);
+    return (give[0] || cheap(legal)).id;
+  }
+  if (winners.length) {
+    const sorted = winners.slice().sort((a, b) => STR[a.r] - STR[b.r] || PTS[a.r] - PTS[b.r]);
+    if (last) return (winners.filter(c => !breaksMeld(c)).sort((a, b) => STR[a.r] - STR[b.r])[0] || sorted[0]).id;
+    const safe = winners.filter(c => top(c));
+    if (safe.length) return safe.sort((a, b) => STR[a.r] - STR[b.r])[0].id;
+    if (trickPts >= 10) return sorted[sorted.length - 1].id;
+  }
+  return cheap(legal).id;
+}
+// ryzyko, że ktoś nie ma tego koloru i przebije atutem (proste przybliżenie)
+function opponentsVoidRisk(R, p, c) {
+  let seenSuit = 0; for (let q = 0; q < R.taken.length; q++) seenSuit += R.taken[q].filter(x => x.s === c.s).length;
+  return seenSuit + R.hands[p].filter(x => x.s === c.s).length >= 4;
+}
+
+// ============================================================
+// KOMPUTER, który liczy ryzyko: rozgrywa w myślach setki możliwych rozkładów kart (Monte Carlo)
+// i sprawdza, jak często ugrałby daną kwotę. Decyzja zależy od stylu, sytuacji w zapisie i odrobiny losu.
+// ============================================================
+const STYLE = { ostrozny: { T: 0.64, lam: 1.3 }, normalny: { T: 0.48, lam: 1.0 }, odwazny: { T: 0.37, lam: 0.75 } };
+function makeRound(n, hands, musik, bidder, firstMeld) {
+  return { phase: 'musik', hands: hands.map(h => sortHand(h)), musik, bids: Array(n).fill(null), passed: Array(n).fill(false), curBid: 100, bidder, turn: bidder,
+    contract: 100, trump: null, melds: [...Array(n)].map(() => []), taken: [...Array(n)].map(() => []), discard: [], trick: [], leader: null, lastTrick: null, tricks: 0, log: [], firstMeld };
+}
+function playOut(S) { let g = 0; while (S.R.phase === 'play' && g++ < 60) { const q = S.R.turn; if (!playCard(S, q, aiPlay(S, q))) break; } }
+function shuf(a, rand) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+const sameCard = (a, b) => a.s === b.s && a.r === b.r;
+// lista punktów, które gracz p zdobyłby jako grający, w `samples` możliwych rozkładach
+function mcPoints(M, p, samples = 160, rand = Math.random) {
+  const R = M.R, n = M.n, out = [];
+  const all = []; for (let s = 0; s < 4; s++) for (const r of T_RANKS) all.push({ s, r, id: s * 14 + r });
+  if (R.phase === 'bid') {
+    const mine = R.hands[p], unknown = all.filter(c => !mine.some(m => sameCard(m, c)));
+    const per = n === 3 ? 7 : 10;
+    for (let k = 0; k < samples; k++) {
+      const u = shuf(unknown.slice(), rand), hands = [];
+      for (let q = 0; q < n; q++) hands.push(q === p ? mine.map(c => ({ ...c })) : u.splice(0, per).map(c => ({ ...c })));
+      const S = { n, names: M.names, scores: M.scores.slice(), dealer: 0, history: [], over: false };
+      S.R = makeRound(n, hands, u.map(c => ({ ...c })), p, R.firstMeld);
+      takeMusik(S);
+      let g = 0; while ((S.R.phase === 'give' || S.R.phase === 'discard') && g++ < 10) { const [id, to] = aiGive(S); giveCard(S, id, to); }
+      declare(S, 100); playOut(S);
+      out.push(roundPoints(S.R, p));
+    }
+  } else {
+    // po musiku: znam swoją rękę, musik i to, co oddałem; reszta kart nieznana
+    const mine = R.hands[p], gives = (R.hist && R.hist.gives) || [];
+    const known = [...mine, ...R.discard, ...gives.map(g => g.c)];
+    const unknown = all.filter(c => !known.some(m => sameCard(m, c)));
+    for (let k = 0; k < samples; k++) {
+      const u = shuf(unknown.slice(), rand), hands = [];
+      for (let q = 0; q < n; q++) {
+        if (q === p) { hands.push(mine.map(c => ({ ...c }))); continue; }
+        const h = gives.filter(g => g.to === q).map(g => ({ ...g.c }));
+        while (h.length < R.hands[q].length) h.push({ ...u.pop() });
+        hands.push(h);
+      }
+      const S = { n, names: M.names, scores: M.scores.slice(), dealer: 0, history: [], over: false };
+      S.R = makeRound(n, hands, [], p, R.firstMeld);
+      S.R.discard = R.discard.map(c => ({ ...c }));
+      S.R.phase = 'play'; S.R.leader = p; S.R.turn = p;
+      playOut(S);
+      out.push(roundPoints(S.R, p));
+    }
+  }
+  return out.sort((a, b) => a - b);
+}
+const pMake = (pts, v) => pts.filter(x => x >= v).length / pts.length;
+// próg ryzyka: styl + sytuacja w zapisie + odrobina losu (żeby nie grał „zero-jedynkowo”)
+function riskT(M, p, rand = Math.random) {
+  const R = M.R, st = STYLE[M.style] || STYLE.normalny, me = M.scores[p];
+  const best = Math.max(...M.scores.filter((s, q) => q !== p));
+  let T = st.T + (rand() - 0.5) * 0.18;
+  if (me >= 800) T -= 0.12;                                // na beczce punkty liczą się tylko z gry
+  if (best - me > 250) T -= 0.06;                          // przegrywa – musi ryzykować
+  if (best >= 800 && R.bidder !== p && M.scores[R.bidder] >= 800) T -= 0.08;   // nie dać wygrać rywalowi z beczki
+  if (me - best > 300) T += 0.06;                          // wyraźnie prowadzi – może grać bezpieczniej
+  return Math.max(0.2, Math.min(0.9, T));
+}
+// licytacja: raz na rozdanie liczy, do ilu jest gotów dojść
+function aiBid(M, p, rand = Math.random) {
+  const R = M.R, h = R.hands[p];
+  R.aiMax = R.aiMax || {};
+  if (R.aiMax[p] === undefined) {
+    const pts = mcPoints(M, p, 160, rand), T = riskT(M, p, rand);
+    let v = 100; while (v + 10 <= maxBidFor(h) && pMake(pts, v + 10) >= T) v += 10;
+    R.aiMax[p] = v;
+    R.aiInfo = R.aiInfo || {}; R.aiInfo[p] = { T: +T.toFixed(2), med: pts[pts.length >> 1], p110: +pMake(pts, 110).toFixed(2), max: v };
+  }
+  const next = R.curBid + 10;
+  return next <= R.aiMax[p] && next <= maxBidFor(h) ? next : 0;
+}
+// po musiku: za ile grać – największa oczekiwana wartość (z uwzględnieniem stylu)
+function aiDeclare(M, rand = Math.random) {
+  const R = M.R, p = R.bidder, h = R.hands[p], lam = (STYLE[M.style] || STYLE.normalny).lam;
+  const pts = mcPoints(M, p, 160, rand);
+  let bestV = R.curBid, bestE = -1e9;
+  for (let v = R.curBid; v <= Math.max(R.curBid, maxBidFor(h)); v += 10) {
+    const q = pMake(pts, v), ev = q * v - lam * (1 - q) * v;
+    if (ev > bestE + 1e-9) { bestE = ev; bestV = v; }
+  }
+  return bestV;
+}
+if (typeof module !== 'undefined') module.exports = { aiBidOld, aiDeclareOld, mcPoints, newMatch, newRound, doBid, canBid, takeMusik, giveCard, declare, legalCards, playCard, isMeld, aiBid, aiGive, aiDeclare, aiPlay, handValue, maxBidFor, meldsIn, cardPts, MELD };
+
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const table = $('table');
+const SUIT_HTML = s => `<span style="color:${RED[s] ? '#ff6b6b' : '#fff'}">${SUITS[s]}</span>`;
+const cName = c => `${RANKS[c.r]}${SUITS[c.s]}`;
+let M = null;                     // mecz (zapisywany)
+let busy = false;                 // trwa animacja / ruch komputera
+let showTrick = null;             // ostatnia lewa pokazywana na stole
+let picked = [];                  // zaznaczone karty (oddawanie / odkładanie)
+let declareV = 0;
+let ZOOM = 1; try { ZOOM = +localStorage.getItem('tysiacZoom') || 1; } catch (e) {}
+const els = new Map();
+const bubbles = {};               // dymki nad graczami: p -> {text, cls, until}
+const delay = ms => new Promise(r => setTimeout(r, $('fast').checked ? ms * 0.45 : ms));
+
+function save() { try { localStorage.setItem('tysiacSave', JSON.stringify(M)); } catch (e) {} }
+function toast(t, ms = 2200) { const e = $('toast'); e.innerHTML = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', ms); }
+function bubble(p, text, cls = '', ms = 1800) { bubbles[p] = { text, cls, until: performance.now() + ms }; render(); setTimeout(render, ms + 20); }
+
+// ---------- nowa gra ----------
+function newGame(n) {
+  if (n == null) n = M ? M.n : 3;
+  try { localStorage.setItem('tysiacN', n); } catch (e) {}
+  M = newMatch(n, n === 3 ? ['Ty', 'Komputer 1', 'Komputer 2'] : ['Ty', 'Komputer']);
+  for (const e of els.values()) e.remove(); els.clear();
+  showTrick = null; picked = []; busy = false;
+  $('ov').style.display = 'none';
+  startRound();
+}
+function startRound() {
+  M.style = $('style').value;
+  newRound(M); M.R.firstMeld = $('firstMeld').checked; picked = []; showTrick = null; declareV = 0; musikOpen = false;
+  for (const e of els.values()) e.remove(); els.clear();
+  save(); render(); step();
+}
+
+// ---------- komputer i przebieg gry ----------
+let stepping = false;
+async function step() {
+  if (stepping || !M || !M.R) return;
+  stepping = true;
+  try {
+    for (let guard = 0; guard < 200; guard++) {
+      const R = M.R;
+      if (R.phase === 'end') { render(); showRoundEnd(); break; }
+      const actor = R.phase === 'bid' || R.phase === 'play' ? R.turn : R.bidder;
+      if (actor === 0) break;                                  // kolej człowieka
+      busy = true; render();
+      if (R.phase === 'bid') {
+        await delay(900);
+        const v = aiBid(M, actor);
+        doBid(M, actor, v);
+        bubble(actor, v ? String(v) : 'pas', v ? '' : 'pas', 1700);
+      } else if (R.phase === 'musik') {
+        await delay(700);
+        revealMusik();
+        await delay(1800);
+        takeMusik(M); musikOpen = false; render();
+        await delay(700);
+      } else if (R.phase === 'give' || R.phase === 'discard') {
+        const [id, to] = aiGive(M); giveCard(M, id, to); render(); await delay(500);
+      } else if (R.phase === 'declare') {
+        const v = aiDeclare(M); declare(M, v);
+        bubble(actor, `gram za ${v}`, '', 2200); toast(`${M.names[actor]} gra za <b>${v}</b>`);
+        await delay(1200);
+      } else if (R.phase === 'play') {
+        await delay(750);
+        await doPlay(actor, aiPlay(M, actor));
+      }
+      busy = false; save(); render();
+    }
+  } finally { stepping = false; busy = false; render(); }
+}
+let musikOpen = false;
+function revealMusik() { musikOpen = true; render(); }
+async function doPlay(p, id) {
+  const R = M.R, c = R.hands[p].find(x => x.id === id);
+  const res = playCard(M, p, id);
+  if (!res) return false;
+  if (res.meld !== null) { bubble(p, `💍 meldunek ${SUITS[res.meld]} ${MELD[res.meld]}`, 'meld', 2400); toast(`${M.names[p]} melduje ${SUIT_HTML(res.meld)} – <b>${MELD[res.meld]}</b> pkt, atut: ${SUIT_HTML(res.meld)}`); }
+  if (res.trickWinner != null) {
+    showTrick = M.R.lastTrick || R.lastTrick;
+    busy = true; render();
+    await delay(1300);
+    showTrick = { ...showTrick, collect: true }; render();
+    await delay(450);
+    showTrick = null;
+  }
+  save(); render();
+  return true;
+}
+
+// ---------- człowiek ----------
+async function humanPlay(id) {
+  const R = M.R; if (busy || stepping || R.phase !== 'play' || R.turn !== 0) return;
+  { const c = R.hands[0].find(x => x.id === id);
+    if (c && !R.trick.length && (c.r === 12 || c.r === 13) && !R.melds[0].includes(c.s) && R.hands[0].some(x => x.s === c.s && x.r === (c.r === 12 ? 13 : 12)) && !canMeldNow(R, 0))
+      toast(`Meldunek ${SUIT_HTML(c.s)} można zgłosić dopiero, gdy weźmiesz lewę – teraz to zwykłe zagranie`, 3500); }
+  if (!legalCards(R, 0).some(c => c.id === id)) { const c = R.hands[0].find(x => x.id === id); toast(whyNot(R, c)); return; }
+  busy = true;
+  await doPlay(0, id);
+  busy = false; render(); step();
+}
+function whyNot(R, c) {
+  const led = R.trick[0].c.s, h = R.hands[0];
+  if (c.s !== led && h.some(x => x.s === led)) return `Musisz dołożyć do koloru ${SUIT_HTML(led)}`;
+  if (c.s === led) return 'Musisz przebić, jeśli masz wyższą kartę w tym kolorze';
+  if (R.trump !== null && c.s !== R.trump && h.some(x => x.s === R.trump)) return `Nie masz ${SUIT_HTML(led)} – musisz dać atut ${SUIT_HTML(R.trump)}`;
+  return 'Musisz przebić atut, jeśli masz wyższy';
+}
+function humanBid(v) { if (busy || M.R.phase !== 'bid' || M.R.turn !== 0) return; if (doBid(M, 0, v)) { bubble(0, v ? String(v) : 'pas', v ? '' : 'pas'); save(); render(); step(); } }
+async function humanMusik() { if (busy || M.R.phase !== 'musik' || M.R.bidder !== 0) return; busy = true; revealMusik(); await delay(1200); takeMusik(M); musikOpen = false; busy = false; save(); render(); step(); }
+function humanPick(id) {
+  const R = M.R;
+  if (R.phase === 'give') { picked = picked[0] === id ? [] : [id]; }
+  else if (R.phase === 'discard') { picked = picked.includes(id) ? picked.filter(x => x !== id) : picked.length < 4 ? [...picked, id] : picked; }
+  render();
+}
+function humanGive(to) { if (!picked.length) return; giveCard(M, picked[0], to); picked = []; if (M.R.phase === 'declare') declareV = M.R.curBid; save(); render(); step(); }
+function humanDiscard() { if (picked.length !== 4) return; for (const id of picked) giveCard(M, id, null); picked = []; declareV = M.R.curBid; save(); render(); step(); }
+function humanDeclare() { if (declare(M, declareV)) { bubble(0, `gram za ${declareV}`); save(); render(); step(); } }
+
+// ---------- koniec rozdania / gry ----------
+function showRoundEnd() {
+  const R = M.R, res = R.result, n = M.n;
+  const rows = [...Array(n).keys()].map(p => `<tr><td style="text-align:left">${M.names[p]}${p === R.bidder ? ` <span style="color:#ffe08a">(gra za ${R.contract})</span>` : ''}</td>
+    <td>${res.pts[p]}${R.melds[p].length ? ` <small>(w tym meld. ${R.melds[p].map(s => SUITS[s]).join(' ')})</small>` : ''}</td>
+    <td class="${res.gains[p] < 0 ? 'neg' : 'made'}">${res.gains[p] > 0 ? '+' : ''}${res.gains[p]}${p !== R.bidder && res.gains[p] === 0 && M.history.length > 1 && M.history[M.history.length - 2].scores[p] >= 800 ? ' 🛢' : ''}</td><td><b>${M.scores[p]}</b></td></tr>`).join('');
+  const head = res.made ? `${M.names[R.bidder]} ${R.bidder === 0 ? 'ugrałeś' : 'ugrał'} ${R.contract}! ✅` : `${M.names[R.bidder]} ${R.bidder === 0 ? 'nie ugrałeś' : 'nie ugrał'} ${R.contract} ❌`;
+  let html = `<h2>${head}</h2><table class="res" style="margin:0 auto 14px"><tr><th></th><th>punkty w rozdaniu</th><th>zapis</th><th>razem</th></tr>${rows}</table>`;
+  if (M.over) {
+    html += `<h2>${M.winner === 0 ? '🏆 Wygrałeś grę!' : `🏁 Grę wygrywa ${M.names[M.winner]}`}</h2><button class="btn main big" id="ovNext">🔄 Nowa gra</button>`;
+    try { const k = 'tysiacWins_' + n, w = JSON.parse(localStorage.getItem(k) || '[0,0]'); w[M.winner === 0 ? 0 : 1]++; localStorage.setItem(k, JSON.stringify(w)); html += `<p>Twoje wygrane: ${w[0]} · komputera: ${w[1]}</p>`; } catch (e) {}
+    localStorage.removeItem('tysiacSave');
+  } else html += `<button class="btn main big" id="ovNext">Następne rozdanie ▶</button>`;
+  html += ` <button class="btn big" id="ovHist">📜 Historia tego rozdania</button>`;
+  $('ovBox').innerHTML = html; $('ov').style.display = 'flex';
+  $('ovNext').onclick = () => { $('ov').style.display = 'none'; if (M.over) newGame(); else startRound(); };
+  $('ovHist').onclick = () => showHistory(M.history.length - 1, true);
+}
+
+// ---------- rysowanie ----------
+let CW = 90, CH = 126;
+function cardEl(c, up, w) {
+  let e = els.get(c.id);
+  if (!e) { e = document.createElement('div'); e.dataset.id = c.id; els.set(c.id, e); table.appendChild(e); }
+  const key = (up ? 'u' : 'd') + Math.round(w);
+  if (e.dataset.key !== key) { e.dataset.key = key; e.className = 'card ' + (up ? (RED[c.s] ? 'red' : 'blk') : 'back'); e.innerHTML = up ? cardFace(c, w) : ''; }
+  e.style.width = w + 'px'; e.style.height = w * 1.4 + 'px';
+  e.onclick = null; e.style.opacity = 1;
+  return e;
+}
+function seatPos(p, W, H) {
+  const PW = W - ($('sheet').offsetWidth + 20);
+  if (p === 0) return { x: PW / 2, y: H - CH * 0.55 };
+  if (M.n === 2) return { x: PW / 2, y: 26 };
+  return p === 1 ? { x: PW * 0.2, y: 26 } : { x: PW * 0.8, y: 26 };
+}
+function render() {
+  if (!M || !M.R) return;
+  const R = M.R, n = M.n, W = table.clientWidth, H = table.clientHeight;
+  const PW = W - ($('sheet').offsetWidth + 20);
+  CW = Math.floor(Math.max(50, Math.min(PW / 9.5, H / 5 / 1.4, 140) * ZOOM)); CH = CW * 1.4;
+  const sw = Math.round(CW * 0.55);                          // karty przeciwników
+  const seen = new Set();
+  const place = (c, up, w, x, y, z, rot = 0) => { const e = cardEl(c, up, w); e.style.left = x + 'px'; e.style.top = y + 'px'; e.style.zIndex = z; e.style.transform = rot ? `rotate(${rot}deg)` : ''; seen.add(c.id); return e; };
+  const C = { x: PW / 2, y: H * 0.43 };
+  // ręce przeciwników (zakryte)
+  for (let p = 1; p < n; p++) {
+    const h = R.hands[p], s = seatPos(p, W, H), step = sw * 0.32, x0 = s.x - (sw + step * (h.length - 1)) / 2;
+    h.forEach((c, k) => place(c, false, sw, x0 + k * step, s.y, 10 + k));
+  }
+  // moja ręka
+  const mine = R.hands[0], legal = R.phase === 'play' && R.turn === 0 && !busy ? legalCards(R, 0).map(c => c.id) : null;
+  const maxW = PW * 0.92, stepH = mine.length > 1 ? Math.min(CW * 0.72, (maxW - CW) / (mine.length - 1)) : 0;
+  const hx0 = PW / 2 - (CW + stepH * (mine.length - 1)) / 2, hy = H - CH - 14;
+  mine.forEach((c, k) => {
+    const e = place(c, true, CW, hx0 + k * stepH, hy, 100 + k);
+    e.classList.add('mine');
+    const choosing = R.phase === 'give' || R.phase === 'discard';
+    if (legal) { e.classList.toggle('ok', legal.includes(c.id)); e.classList.toggle('no', !legal.includes(c.id)); e.onclick = () => humanPlay(c.id); }
+    else if (choosing && R.bidder === 0 && !busy) { e.classList.add('ok'); e.classList.remove('no'); e.onclick = () => humanPick(c.id); }
+    else e.classList.remove('ok', 'no');
+    e.classList.toggle('pick', picked.includes(c.id));
+    // znaczek meldunku na K/D
+    let badge = e.querySelector('.meld');
+    const can = legal && legal.includes(c.id) && isMeld(R, 0, c);
+    if (can && !badge) { badge = document.createElement('div'); badge.className = 'meld'; badge.textContent = `💍 ${MELD[c.s]}`; e.appendChild(badge); }
+    if (!can && badge) badge.remove();
+  });
+  // musik
+  const mus = R.musik.length ? R.musik : [];
+  mus.forEach((c, k) => place(c, musikOpen, CW * 0.85, C.x - (mus.length * (CW * 0.85 + 8) - 8) / 2 + k * (CW * 0.85 + 8), C.y - CH * 0.42, 50 + k));
+  // odłożone (2 graczy) – zakryte przy grającym
+  R.discard.forEach((c, k) => { const s = seatPos(R.bidder, W, H); place(c, false, sw * 0.8, (R.bidder === 0 ? 20 : s.x + sw * 2.2) + k * 4, R.bidder === 0 ? H - sw * 1.2 - 20 : s.y, 5 + k); });
+  // lewa na stole
+  const off = p => n === 2 ? (p === 0 ? { x: 0, y: CH * 0.28 } : { x: 0, y: -CH * 0.28 }) : p === 0 ? { x: 0, y: CH * 0.3 } : p === 1 ? { x: -CW * 0.62, y: -CH * 0.12 } : { x: CW * 0.62, y: -CH * 0.12 };
+  const trickCards = showTrick ? showTrick.cards : R.trick;
+  trickCards.forEach((t, k) => {
+    let x = C.x - CW / 2 + off(t.p).x, y = C.y - CH / 2 + off(t.p).y;
+    if (showTrick && showTrick.collect) { const s = seatPos(showTrick.winner, W, H); x = s.x - CW / 2; y = showTrick.winner === 0 ? H + 20 : s.y - CH; }
+    const e = place(t.c, true, CW, x, y, 200 + k, t.p === 0 ? 0 : t.p === 1 ? -6 : 6);
+    if (showTrick && showTrick.collect) e.style.opacity = 0;
+  });
+  for (const [id, e] of els) if (!seen.has(id)) { e.remove(); els.delete(id); }
+  // miejsca graczy
+  table.querySelectorAll('.seat, .bubble').forEach(e => e.remove());
+  for (let p = 0; p < n; p++) {
+    const s = seatPos(p, W, H), d = document.createElement('div');
+    d.className = 'seat' + ((R.phase === 'bid' || R.phase === 'play') && R.turn === p && R.phase !== 'end' ? ' turn' : '');
+    const live = roundPoints(R, p), beczka = M.scores[p] >= 800 ? ' 🛢' : '';
+    const role = R.phase !== 'bid' && p === R.bidder ? ` · gra za <b>${R.contract || R.curBid}</b>` : '';
+    d.innerHTML = `<div class="nm">${M.names[p]}${beczka}</div><div><span class="sc">${M.scores[p]}</span> pkt${role}</div>` +
+      (R.phase === 'play' || R.phase === 'end' ? `<div style="font-size:13px;opacity:.85">lewy: ${R.taken[p].length / n} · w rozdaniu: ${live}${R.melds[p].length ? ' (' + R.melds[p].map(x => SUITS[x]).join('') + ')' : ''}</div>` : '');
+    if (p === 0) { const hw = CW + stepH * Math.max(0, mine.length - 1); d.style.left = Math.min(PW - 70, hx0 + hw + 85) + 'px'; d.style.top = (hy + CH * 0.25) + 'px'; d.style.textAlign = 'left'; d.style.display = R.phase === 'bid' || R.phase === 'musik' || R.phase === 'declare' || R.phase === 'give' || R.phase === 'discard' ? 'none' : ''; }
+    else { d.style.left = s.x + 'px'; d.style.top = s.y + sw * 1.4 + 6 + 'px'; }
+    table.appendChild(d);
+    const b = bubbles[p];
+    if (b && b.until > performance.now()) {
+      const bb = document.createElement('div'); bb.className = 'bubble ' + b.cls; bb.textContent = b.text;
+      bb.style.left = s.x + 'px'; bb.style.top = (p === 0 ? C.y + CH * 0.85 : s.y + sw * 1.4 + (R.phase === 'play' ? 70 : 52)) + 'px';
+      table.appendChild(bb);
+    }
+  }
+  renderInfo(); renderSheet(); renderPanel(hy);
+  $('n2').classList.toggle('on', n === 2); $('n3').classList.toggle('on', n === 3);
+}
+function renderInfo() {
+  const R = M.R;
+  let t = '';
+  if (R.phase === 'bid') t = `<b>Licytacja</b> – najwyżej: <b>${R.curBid}</b> (${M.names[R.bidder]})`;
+  else t = `Gra: <b>${M.names[R.bidder]}</b> za <b>${R.contract || R.curBid}</b>`;
+  t += `<br>Atut: ${R.trump === null ? '<span style="opacity:.7">brak (jeszcze nikt nie meldował)</span>' : `<span id="trump">${SUIT_HTML(R.trump)}</span> ${SUIT_NAME[R.trump]}`}`;
+  if (R.phase === 'play') t += `<br>Lewa ${Math.min(R.tricks + 1, M.n === 3 ? 8 : 10)} z ${M.n === 3 ? 8 : 10}`;
+  $('info').innerHTML = t;
+}
+function renderSheet() {
+  const n = M.n;
+  const head = `<tr><th></th>${M.names.map(x => `<th>${x}</th>`).join('')}</tr>`;
+  const rows = M.history.map((h, i) => `<tr class="row" data-h="${i}" title="Pokaż historię rozdania ${i + 1}"><td class="k">${i + 1}.</td>${h.gains.map((g, p) => `<td class="${g < 0 ? 'neg' : p === h.bidder ? 'made' : ''}">${p === h.bidder ? (g < 0 ? '−' + h.contract : '✔' + h.contract) : g}</td>`).join('')}</tr>`).join('');
+  $('sheet').innerHTML = `<h3>📋 Zapis (do 1000)</h3><table>${head}${rows}<tr class="tot"><td class="k">razem</td>${M.scores.map(s => `<td>${s}${s >= 800 ? '🛢' : ''}</td>`).join('')}</tr></table>`;
+  $('sheet').scrollTop = 1e6;
+  $('sheet').querySelectorAll('tr.row').forEach(tr => tr.onclick = () => showHistory(+tr.dataset.h));
+}
+function renderPanel(hy) {
+  const R = M.R, P = $('panel');
+  let html = '';
+  if (!busy && !stepping || (R.phase === 'bid' && R.turn === 0) || ((R.phase === 'give' || R.phase === 'discard' || R.phase === 'declare' || R.phase === 'musik') && R.bidder === 0)) {
+    if (R.phase === 'bid' && R.turn === 0) {
+      const max = maxBidFor(R.hands[0]), opts = [];
+      for (let v = R.curBid + 10; v <= max && opts.length < 6; v += 10) opts.push(v);
+      html = `<span class="msg">Licytacja: ${R.curBid}. Twoja kolej:</span><button class="btn big" data-bid="0">Pas</button>` + opts.map(v => `<button class="btn big main" data-bid="${v}">${v}</button>`).join('') +
+        (max < R.curBid + 70 && max <= 120 ? `<span class="msg" style="font-size:13px;opacity:.8">powyżej 120 tylko z meldunkiem (K+D w kolorze)</span>` : '') +
+        (R.curBid + 70 <= max ? `<select id="bidSel">${(() => { let o = '<option value="">więcej…</option>'; for (let v = R.curBid + 70; v <= max; v += 10) o += `<option>${v}</option>`; return o; })()}</select>` : '');
+    } else if (R.phase === 'musik' && R.bidder === 0) {
+      html = `<span class="msg">Wygrałeś licytację (${R.curBid}).</span><button class="btn big main" id="musikBtn">🂠 Odkryj musik</button>`;
+    } else if (R.phase === 'give' && R.bidder === 0) {
+      const left = [1, 2].filter(q => !R.give.includes(q));
+      html = `<span class="msg">${picked.length ? 'Komu dać tę kartę?' : 'Kliknij kartę, którą chcesz oddać przeciwnikowi'}</span>` +
+        left.map(q => `<button class="btn big main" data-give="${q}" ${picked.length ? '' : 'disabled'}>Daj → ${M.names[q]}</button>`).join('');
+    } else if (R.phase === 'discard' && R.bidder === 0) {
+      html = `<span class="msg">Zaznacz 4 karty do odłożenia (ich punkty liczą się dla Ciebie): ${picked.length}/4</span><button class="btn big main" id="discBtn" ${picked.length === 4 ? '' : 'disabled'}>Odłóż</button>`;
+    } else if (R.phase === 'declare' && R.bidder === 0) {
+      const max = Math.max(R.curBid, maxBidFor(R.hands[0]));
+      if (!declareV) declareV = R.curBid;
+      html = `<span class="msg">Za ile grasz?</span><button class="btn big" id="decMinus" ${declareV <= R.curBid ? 'disabled' : ''}>−10</button><span class="msg" style="font-size:22px;min-width:50px;text-align:center">${declareV}</span><button class="btn big" id="decPlus" ${declareV + 10 > max ? 'disabled' : ''}>+10</button><button class="btn big main" id="decBtn">Gram za ${declareV}</button>`;
+    } else if (R.phase === 'play' && R.turn === 0 && !busy) {
+      html = `<span class="msg">${R.trick.length ? 'Twoja kolej – dołóż kartę' : R.tricks === 0 ? 'Wychodzisz – zagraj pierwszą kartę' : 'Wychodzisz'}</span>`;
+    }
+  }
+  P.style.display = html ? 'flex' : 'none';
+  P.innerHTML = html;
+  P.style.top = 'auto'; P.style.bottom = (table.clientHeight - hy + 14) + 'px';
+  P.style.left = (table.clientWidth - ($('sheet').offsetWidth + 20)) / 2 + 'px';
+  P.querySelectorAll('[data-bid]').forEach(b => b.onclick = () => humanBid(+b.dataset.bid));
+  if ($('bidSel')) $('bidSel').onchange = e => e.target.value && humanBid(+e.target.value);
+  if ($('musikBtn')) $('musikBtn').onclick = humanMusik;
+  P.querySelectorAll('[data-give]').forEach(b => b.onclick = () => humanGive(+b.dataset.give));
+  if ($('discBtn')) $('discBtn').onclick = humanDiscard;
+  if ($('decMinus')) $('decMinus').onclick = () => { declareV -= 10; render(); };
+  if ($('decPlus')) $('decPlus').onclick = () => { declareV += 10; render(); };
+  if ($('decBtn')) $('decBtn').onclick = humanDeclare;
+}
+
+// ---------- historia rozdania ----------
+const mc = (c, cls = '') => `<span class="mc ${RED[c.s] ? 'r' : 'b'} ${cls}">${RANKS[c.r]}${SUITS[c.s]}</span>`;
+const mcs = (cs, cls) => cs.slice().sort((a, b) => a.s - b.s || STR[b.r] - STR[a.r]).map(c => mc(c, cls)).join('');
+// idx: numer z M.history albo 'cur' (bieżące rozdanie – bez cudzych kart)
+function showHistory(idx = 'cur', fromEnd = false) {
+  const cur = idx === 'cur', n = M.n, nm = p => M.names[p];
+  let h, D, title;
+  if (cur) {
+    const R = M.R; if (!R || !R.hist) return;
+    D = { ...R.hist, discard: R.discard, melds: R.melds, bid: R.curBid };
+    h = { bidder: R.bidder, contract: R.contract || R.curBid, live: true, phase: R.phase };
+    title = `Bieżące rozdanie (${M.history.length + 1}.)`;
+  } else {
+    h = M.history[idx]; D = h && h.detail; if (!D) return;
+    title = `Rozdanie ${idx + 1}.`;
+  }
+  const open = !cur;                                     // po rozdaniu widać wszystkie karty
+  const bidDone = !cur || !['bid'].includes(h.phase);
+  const musikTaken = !cur || !['bid', 'musik'].includes(h.phase);
+  let html = `<div class="hist">`;
+  // nawigacja między rozdaniami
+  html += `<div class="hnav">${M.history.map((x, i) => `<button class="btn${i === idx ? ' on' : ''}" data-go="${i}">${i + 1}</button>`).join('')}${M.R && M.R.phase !== 'end' ? `<button class="btn${cur ? ' on' : ''}" data-go="cur">bieżące</button>` : ''}</div>`;
+  html += `<h2 style="text-align:center">📜 ${title}</h2><div style="text-align:center">Rozdawał: <b>${nm(D.dealer)}</b> · ` +
+    (bidDone ? `grał: <b>${nm(h.bidder)}</b> za <b>${h.contract}</b>${h.live ? '' : ` → ${h.made ? `<span class="made">ugrał ✔ (${h.pts[h.bidder]} pkt)</span>` : `<span class="neg">nie ugrał ✘ (${h.pts[h.bidder]} pkt)</span>`}`}` : 'trwa licytacja') + `</div>`;
+  // karty na początku
+  html += `<h3>🂠 Karty na początku</h3><table>` + [...Array(n).keys()].map(p => `<tr><td style="width:110px"><b>${nm(p)}</b></td><td>${open || p === 0 ? mcs(D.hands[p]) : D.hands[p].map(() => '<span class="mc dn">?</span>').join('')}</td></tr>`).join('') +
+    `<tr><td><b>Musik</b></td><td>${musikTaken ? mcs(D.musik) : D.musik.map(() => '<span class="mc dn">?</span>').join('')}</td></tr></table>`;
+  // licytacja
+  html += `<h3>🗣️ Licytacja</h3><div>${D.bidLog.map((b, i) => `${nm(b.p)}: <b>${b.v ? b.v : 'pas'}</b>${i === 0 ? ' <small>(obowiązkowo)</small>' : ''}`).join(' → ')}</div>`;
+  if (open && D.aiInfo) html += `<div style="font-size:13px;opacity:.85;margin-top:4px">🤖 Jak liczył komputer: ` + Object.entries(D.aiInfo).map(([p, a]) =>
+    `${nm(+p)} – szansa na ugranie 110: <b>${Math.round(a.p110 * 100)}%</b>, zwykle zdobyłby ~${a.med} pkt, ryzykował przy szansie ≥ ${Math.round(a.T * 100)}% → gotów do <b>${a.max}</b>`).join('; ') + `</div>`;
+  // oddane / odłożone
+  if (musikTaken) {
+    if (n === 3 && D.gives.length) html += `<h3>🤲 ${nm(h.bidder)} ${h.bidder === 0 ? 'oddałeś' : 'oddał'}</h3><div>` + D.gives.map(g => `${nm(g.to)}: ${open || h.bidder === 0 || g.to === 0 ? mc(g.c) : '<span class="mc dn">?</span>'}`).join(' · ') + `</div>`;
+    if (n === 2 && D.discard.length) html += `<h3>📥 Odłożone przez: ${nm(h.bidder)} (${open || h.bidder === 0 ? cardPts(D.discard) + ' pkt' : '?'})</h3><div>${open || h.bidder === 0 ? mcs(D.discard) : D.discard.map(() => '<span class="mc dn">?</span>').join('')}</div>`;
+    if (!h.live || ['play', 'end'].includes(h.phase)) html += `<div style="margin-top:6px">${nm(h.bidder)} gra za <b>${h.contract}</b>${h.contract > D.bid ? ` <small>(wylicytowane ${D.bid}, podbite po musiku)</small>` : ''}</div>`;
+  }
+  // lewy
+  const tricks = D.tricks.slice();
+  if (cur && M.R.trick.length) tricks.push({ cards: M.R.trick, winner: null, pts: cardPts(M.R.trick.map(t => t.c)), meld: M.R.trickMeld ?? null, trump: M.R.trump });
+  if (tricks.length) {
+    const sum = Array(n).fill(0);
+    html += `<h3>✋ Lewy</h3><table><tr><th>#</th><th>zagrane karty (po kolei)</th><th>bierze</th><th>pkt</th></tr>` + tricks.map((t, i) => {
+      if (t.winner !== null) sum[t.winner] += t.pts;
+      const cells = t.cards.map((x, k) => `<span style="white-space:nowrap"><small>${nm(x.p)}:</small> ${mc(x.c, x.p === t.winner ? 'win' : '')}${k === 0 && t.meld !== null ? ` <b style="color:#ffd54a">💍 ${MELD[t.meld]}</b>` : ''}</span>`).join(' &nbsp;');
+      return `<tr><td>${i + 1}.</td><td>${cells}${t.trump !== null ? ` <small style="opacity:.7">atut ${SUITS[t.trump]}</small>` : ''}</td><td>${t.winner === null ? '<i>w trakcie</i>' : `<b>${nm(t.winner)}</b>`}</td><td>${t.pts}</td></tr>`;
+    }).join('') + `</table>`;
+    html += `<h3>🧮 Punkty</h3><table><tr><th>gracz</th><th>z kart</th><th>meldunki</th>${n === 2 ? '<th>odłożone</th>' : ''}<th>razem</th>${h.live ? '' : '<th>zapis</th>'}</tr>` + [...Array(n).keys()].map(p => {
+      const ml = D.melds[p].reduce((a, s) => a + MELD[s], 0), disc = p === h.bidder && (open || p === 0) ? cardPts(D.discard) : 0;
+      return `<tr><td><b>${nm(p)}</b></td><td>${sum[p]}</td><td>${ml ? D.melds[p].map(s => `${SUITS[s]} ${MELD[s]}`).join(', ') : '–'}</td>${n === 2 ? `<td>${p === h.bidder ? (open || p === 0 ? disc : '?') : ''}</td>` : ''}<td><b>${sum[p] + ml + disc}</b></td>${h.live ? '' : `<td class="${h.gains[p] < 0 ? 'neg' : 'made'}">${h.gains[p] > 0 ? '+' : ''}${h.gains[p]}</td>`}</tr>`;
+    }).join('') + `</table>`;
+  } else if (bidDone) html += `<h3>✋ Lewy</h3><div style="opacity:.75">Jeszcze nie zagrano żadnej lewy.</div>`;
+  if (cur) html += `<p style="opacity:.75;font-size:13px">Karty przeciwników zobaczysz po zakończeniu rozdania.</p>`;
+  html += `</div><br><button class="btn main big" id="hClose">${fromEnd ? '◀ Wróć' : 'Zamknij'}</button>`;
+  $('ovBox').innerHTML = html; $('ov').style.display = 'flex';
+  $('ovBox').querySelectorAll('[data-go]').forEach(b => b.onclick = () => showHistory(b.dataset.go === 'cur' ? 'cur' : +b.dataset.go, fromEnd));
+  $('hClose').onclick = () => { $('ov').style.display = 'none'; if (M.R && M.R.phase === 'end') showRoundEnd(); };
+}
+
+// ---------- zasady ----------
+const RULES_HTML = () => `<div class="rules">
+  🃏 Talia <b>24 karty</b>: 9, 10, J, D, K, A w czterech kolorach. Wartości: <table><tr><td>A = 11</td><td>10 = 10</td><td>K = 4</td><td>D = 3</td><td>J = 2</td><td>9 = 0</td></tr></table>
+  Starszeństwo w kolorze: A, 10, K, D, J, 9 (dziesiątka bije króla!). W talii jest 120 punktów.<br>
+  💍 <b>Meldunek</b> = król i dama w jednym kolorze: ${SUIT_HTML(1)} 100, ${SUIT_HTML(2)} 80, ${SUIT_HTML(3)} 60, ${SUIT_HTML(0)} 40.
+  Melduje się, <b>wychodząc</b> królem lub damą z pary – ${$('firstMeld').checked ? 'także w pierwszym wyjściu (opcja „💍 meldunek od 1. lewy” jest włączona)' : 'ale dopiero, gdy wziąłeś już jakąś lewę (opcja „💍 meldunek od 1. lewy” jest wyłączona)'}. Ten kolor staje się <b>atutem</b> (do następnego meldunku). Karta, którą można zameldować, ma znaczek 💍.<br>
+  🤖 <b>Komputer</b> przed licytacją rozgrywa w myślach ok. 160 możliwych rozkładów pozostałych kart (w tym musiku) i sprawdza, jak często ugrałby daną kwotę. Licytuje, jeśli szansa jest wystarczająca dla jego stylu (ostrożny ~65%, normalny ~50%, odważny ~35%), z odrobiną losu. Ryzykuje bardziej, gdy przegrywa albo jest na beczce. Po musiku wybiera kwotę, która mu się najbardziej opłaca.<br>
+  🗣️ <b>Licytacja</b>: gracz po rozdającym musi powiedzieć 100. Potem przebija się co 10 albo pasuje. Powyżej 120 można licytować tylko mając meldunek.<br>
+  🂠 <b>Musik</b>: ${M && M.n === 2 ? '<b>2 graczy</b>: po 10 kart, musik 4 karty. Wygrywający licytację bierze musik i odkłada 4 karty – ich punkty liczą się dla niego.' : '<b>3 graczy</b>: po 7 kart, musik 3 karty. Wygrywający licytację bierze musik (wszyscy go widzą) i oddaje po 1 karcie każdemu przeciwnikowi.'}
+  Potem mówi, <b>za ile gra</b> (może podbić).<br>
+  ✋ <b>Gra</b>: zaczyna grający. Trzeba dołożyć do koloru i <b>przebić, jeśli się da</b>. Bez koloru trzeba dać atut (i przebić atut, jeśli się da). Lewę bierze najwyższy atut, a bez atutu – najwyższa karta wyjściowego koloru.<br>
+  📋 <b>Zapis</b>: grający, jeśli zdobył co najmniej tyle, za ile grał – dostaje tę liczbę, jeśli nie – tyle traci. Pozostali zapisują swoje punkty zaokrąglone do 10.<br>
+  🛢 <b>Beczka</b>: od 800 pkt punkty liczą się tylko z wygranej gry (z własnego kontraktu). Do 1000 trzeba dojść, grając.<br>
+  🏁 Wygrywa, kto pierwszy zdobędzie <b>1000</b>.</div>`;
+
+// ---------- przyciski ----------
+$('n2').onclick = () => confirmNew(2);
+$('n3').onclick = () => confirmNew(3);
+$('newBtn').onclick = () => confirmNew(M ? M.n : 3);
+function confirmNew(n) {
+  if (M && !M.over && M.history.length) {
+    $('ovBox').innerHTML = `<h2>Zacząć nową grę?</h2><p>Obecna gra (${M.history.length} rozdań) zostanie przerwana.</p><button class="btn main big" id="yes">Tak, nowa gra</button> <button class="btn big" id="no">Graj dalej</button>`;
+    $('ov').style.display = 'flex'; $('yes').onclick = () => newGame(n); $('no').onclick = () => $('ov').style.display = 'none';
+  } else newGame(n);
+}
+$('histBtn').onclick = () => showHistory(M.R && M.R.phase !== 'end' ? 'cur' : M.history.length - 1);
+$('rulesBtn').onclick = () => { $('ovBox').innerHTML = `<h2>❔ Zasady – Tysiąc</h2>${RULES_HTML()}<br><button class="btn main big" id="ok">OK</button>`; $('ov').style.display = 'flex'; $('ok').onclick = () => { $('ov').style.display = 'none'; if (M && M.R && M.R.phase === 'end') showRoundEnd(); }; };
+function setZoom(z) { ZOOM = Math.round(Math.max(.6, Math.min(1.6, z)) * 10) / 10; try { localStorage.setItem('tysiacZoom', ZOOM); } catch (e) {} $('zoomLbl').textContent = Math.round(ZOOM * 100) + '%'; render(); }
+$('zoomIn').onclick = () => setZoom(ZOOM + .1); $('zoomOut').onclick = () => setZoom(ZOOM - .1); $('zoomLbl').textContent = Math.round(ZOOM * 100) + '%';
+try { $('fast').checked = localStorage.getItem('tysiacFast') === '1'; } catch (e) {}
+try { $('firstMeld').checked = localStorage.getItem('tysiacFirstMeld') !== '0'; } catch (e) {}
+try { $('style').value = localStorage.getItem('tysiacStyle') || 'normalny'; } catch (e) {}
+$('style').onchange = () => { try { localStorage.setItem('tysiacStyle', $('style').value); } catch (e) {} if (M) { M.style = $('style').value; save(); }
+  toast({ ostrozny: '🤖 Komputer ostrożny – licytuje tylko z dobrą szansą', normalny: '🤖 Komputer normalny – ryzykuje, gdy szansa jest około połowy', odwazny: '🤖 Komputer odważny – często idzie na ryzyko i liczy na musik' }[$('style').value], 3000); };
+$('firstMeld').onchange = () => {
+  try { localStorage.setItem('tysiacFirstMeld', $('firstMeld').checked ? '1' : '0'); } catch (e) {}
+  if (M && M.R) { M.R.firstMeld = $('firstMeld').checked; save(); render(); }
+  toast($('firstMeld').checked ? '💍 Meldować można już w pierwszym wyjściu' : '💍 Meldować można dopiero po wzięciu lewy');
+};
+$('fast').onchange = () => { try { localStorage.setItem('tysiacFast', $('fast').checked ? '1' : '0'); } catch (e) {} };
+addEventListener('resize', render);
+if (location.protocol === 'file:') $('solLink').href = 'pasjans.html';     // na komputerze plik nazywa się pasjans.html
+new ResizeObserver(() => { table.style.top = $('top').offsetHeight + 'px'; render(); }).observe($('top'));
+
+// start: wczytaj zapisaną grę albo zacznij nową
+(() => {
+  let saved = null; try { saved = JSON.parse(localStorage.getItem('tysiacSave') || 'null'); } catch (e) {}
+  if (saved && saved.R && !saved.over) {
+    M = saved; musikOpen = false; M.R.firstMeld = $('firstMeld').checked; M.style = $('style').value;
+    if (M.R.phase === 'end') { render(); showRoundEnd(); } else { render(); step(); }
+    toast('Wczytano zapisaną grę');
+  } else {
+    let n = 3; try { n = +localStorage.getItem('tysiacN') || 3; } catch (e) {}
+    newGame(n);
+    if (!localStorage.getItem('tysiacSeenRules')) { localStorage.setItem('tysiacSeenRules', '1'); $('rulesBtn').click(); }
+  }
+})();
+window.__t = { showHistory, get M() { return M; }, humanBid, humanPlay, humanMusik, humanPick, humanGive, humanDiscard, humanDeclare, newGame, get busy() { return busy || stepping; } };
+</script>
+</body>
+</html>
