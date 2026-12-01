@@ -177,6 +177,7 @@ function newRound(M, rand) {
   const R = { phase: 'bid', hands, musik: d, bids: Array(n).fill(null), passed: Array(n).fill(false), curBid: 100, bidder: start, turn: (start + 1) % n,
     contract: 0, trump: null, melds: [...Array(n)].map(() => []), taken: [...Array(n)].map(() => []), discard: [], trick: [], leader: null, lastTrick: null, tricks: 0, log: [] };
   R.bids[start] = 100;
+  if (n === 2) R.musiki = [d.slice(0, 2), d.slice(2, 4)];        // 2 graczy: dwa musiki po 2 karty
   // historia rozdania: karty na początku, licytacja, lewy
   R.hist = { dealer: M.dealer, hands: hands.map(h => h.map(c => ({ ...c }))), musik: d.map(c => ({ ...c })), bidLog: [{ p: start, v: 100 }], gives: [], tricks: [] };
   R.log.push(`${M.names[start]}: 100 (obowiązkowo)`);
@@ -203,8 +204,19 @@ function doBid(M, p, v) {
   return true;
 }
 // musik: grający bierze karty z musiku
-function takeMusik(M) {
+// 2 graczy: wybiera jeden z dwóch musików (w ciemno); drugi odpada zakryty do końca rozdania.
+// Wybrany musik widzi przeciwnik tylko wtedy, gdy gra jest za więcej niż 100.
+function takeMusik(M, idx = 0) {
   const R = M.R; if (R.phase !== 'musik') return false;
+  if (M.n === 2 && R.musiki) {
+    const chosen = R.musiki[idx];
+    R.hands[R.bidder].push(...chosen); sortHand(R.hands[R.bidder]);
+    R.musikChoice = idx; R.deadMusik = R.musiki[1 - idx]; R.musikPublic = R.curBid > 100;
+    R.musikShown = chosen.slice(); R.musik = [];
+    if (R.hist) { R.hist.musikChoice = idx; R.hist.musikPublic = R.musikPublic; }
+    R.phase = 'discard'; R.give = [];
+    return true;
+  }
   R.hands[R.bidder].push(...R.musik); sortHand(R.hands[R.bidder]);
   R.musikShown = R.musik.slice(); R.musik = [];
   R.phase = M.n === 3 ? 'give' : 'discard';
@@ -224,7 +236,7 @@ function giveCard(M, cardId, to) {
   }
   if (R.phase === 'discard') {
     R.discard.push(h.splice(i, 1)[0]);
-    if (R.discard.length === 4) R.phase = 'declare';
+    if (R.discard.length === 2) R.phase = 'declare';
     return true;
   }
   return false;
@@ -288,10 +300,13 @@ function playCard(M, p, cardId) {
   R.trickMeld = null;
   R.taken[w].push(...R.trick.map(t => t.c));
   R.trick = []; R.tricks++; R.leader = w; R.turn = w;
+  if (!R.hands[w].length && M.n === 2 && musikPile(R).length) R.musikTo = w;     // ostatnia lewa zabiera musik
   if (!R.hands[w].length) endRound(M);
   return { meld, trickWinner: w };
 }
-function roundPoints(R, p) { return cardPts(R.taken[p]) + R.melds[p].reduce((a, s) => a + MELD[s], 0) + (p === R.bidder ? cardPts(R.discard) : 0); }
+// 2 graczy: 4 karty musiku (2 odłożone przez grającego + 2 z odrzuconego musiku) dostaje ten, kto weźmie OSTATNIĄ lewę
+const musikPile = R => [...R.discard, ...(R.deadMusik || [])];
+function roundPoints(R, p) { return cardPts(R.taken[p]) + R.melds[p].reduce((a, s) => a + MELD[s], 0) + (R.musikTo === p ? cardPts(musikPile(R)) : 0); }
 function endRound(M) {
   const R = M.R, n = M.n, pts = [], gains = [];
   for (let p = 0; p < n; p++) pts.push(roundPoints(R, p));
@@ -302,7 +317,7 @@ function endRound(M) {
   }
   for (let p = 0; p < n; p++) { M.scores[p] += gains[p]; if (p !== R.bidder && M.scores[p] >= 1000) M.scores[p] = 990; }
   M.history.push({ bidder: R.bidder, contract: R.contract, made, pts, gains, scores: M.scores.slice(),
-    detail: R.hist ? { ...R.hist, discard: R.discard.map(c => ({ ...c })), melds: R.melds.map(m => m.slice()), bid: R.curBid, aiInfo: R.aiInfo || null } : null });
+    detail: R.hist ? { ...R.hist, musikTo: R.musikTo, dead: (R.deadMusik || []).map(c => ({ ...c })), discard: R.discard.map(c => ({ ...c })), melds: R.melds.map(m => m.slice()), bid: R.curBid, aiInfo: R.aiInfo || null } : null });
   R.phase = 'end'; R.result = { pts, gains, made };
   const top = Math.max(...M.scores);
   if (top >= 1000) { M.over = true; M.winner = M.scores.indexOf(top); }
@@ -407,7 +422,7 @@ function opponentsVoidRisk(R, p, c) {
 // ============================================================
 const STYLE = { ostrozny: { T: 0.64, lam: 1.3 }, normalny: { T: 0.48, lam: 1.0 }, odwazny: { T: 0.37, lam: 0.75 } };
 function makeRound(n, hands, musik, bidder, firstMeld) {
-  return { phase: 'musik', hands: hands.map(h => sortHand(h)), musik, bids: Array(n).fill(null), passed: Array(n).fill(false), curBid: 100, bidder, turn: bidder,
+  return { musiki: n === 2 ? [musik.slice(0, 2), musik.slice(2, 4)] : undefined, phase: 'musik', hands: hands.map(h => sortHand(h)), musik, bids: Array(n).fill(null), passed: Array(n).fill(false), curBid: 100, bidder, turn: bidder,
     contract: 100, trump: null, melds: [...Array(n)].map(() => []), taken: [...Array(n)].map(() => []), discard: [], trick: [], leader: null, lastTrick: null, tricks: 0, log: [], firstMeld };
 }
 function playOut(S) { let g = 0; while (S.R.phase === 'play' && g++ < 60) { const q = S.R.turn; if (!playCard(S, q, aiPlay(S, q))) break; } }
@@ -446,6 +461,7 @@ function mcPoints(M, p, samples = 160, rand = Math.random) {
       const S = { n, names: M.names, scores: M.scores.slice(), dealer: 0, history: [], over: false };
       S.R = makeRound(n, hands, [], p, R.firstMeld);
       S.R.discard = R.discard.map(c => ({ ...c }));
+      if (n === 2) S.R.deadMusik = u.map(c => ({ ...c }));               // reszta nieznanych kart = odrzucony musik
       S.R.phase = 'play'; S.R.leader = p; S.R.turn = p;
       playOut(S);
       out.push(roundPoints(S.R, p));
@@ -508,7 +524,8 @@ function playerView(M, p) {
     phase: R.phase, n,
     hands: R.hands.map((h, q) => q === p ? h.map(copy) : h.map(HIDDEN)),
     musik: R.musik.map(HIDDEN),                                   // zakryty (po odkryciu i tak trafia do ręki grającego)
-    musikShown: R.musikShown ? R.musikShown.map(copy) : undefined, // odkryty musik widzieli wszyscy
+    // odkryty musik: na 3 graczy widzą wszyscy; na 2 – przeciwnik tylko przy grze za więcej niż 100
+    musikShown: R.musikShown && (n === 3 || R.musikPublic || iAmBidder) ? R.musikShown.map(copy) : undefined,
     bids: R.bids.slice(), passed: R.passed.slice(), curBid: R.curBid, bidder: R.bidder, turn: R.turn,
     contract: R.contract, trump: R.trump, melds: R.melds.map(m => m.slice()),
     taken: R.taken.map(t => t.map(copy)),                         // zagrane karty widział każdy
@@ -562,7 +579,9 @@ function newGame(n) {
   $('ov').style.display = 'none';
   startRound();
 }
+let gen = 0;                      // zmienia się przy nowej grze/rozdaniu – przerywa trwające ruchy komputera
 function startRound() {
+  gen++;
   M.style = $('style').value;
   newRound(M); M.R.firstMeld = $('firstMeld').checked; picked = []; showTrick = null; declareV = 0; musikOpen = false;
   for (const e of els.values()) e.remove(); els.clear();
@@ -572,40 +591,54 @@ function startRound() {
 // ---------- komputer i przebieg gry ----------
 let stepping = false;
 async function step() {
-  if (stepping || !M || !M.R) return;
-  stepping = true;
+  if (!M || !M.R) return;
+  if (stepping) { stepAgain = true; return; }
+  stepping = true; stepAgain = false;
+  const myGen = gen;
+  const stale = () => gen !== myGen;               // w międzyczasie zaczęła się nowa gra – porzuć stary ruch
   try {
     for (let guard = 0; guard < 200; guard++) {
+      if (stale()) break;
       const R = M.R;
       if (R.phase === 'end') { render(); showRoundEnd(); break; }
       const actor = R.phase === 'bid' || R.phase === 'play' ? R.turn : R.bidder;
       if (actor === 0) break;                                  // kolej człowieka
       busy = true; render();
       if (R.phase === 'bid') {
-        await delay(900);
+        await delay(900); if (stale()) break;
         const v = aiBidFor(M, actor);
         doBid(M, actor, v);
         bubble(actor, v ? String(v) : 'pas', v ? '' : 'pas', 1700);
       } else if (R.phase === 'musik') {
-        await delay(700);
-        revealMusik();
-        await delay(1800);
-        takeMusik(M); musikOpen = false; render();
-        await delay(700);
+        await delay(700); if (stale()) break;
+        if (M.n === 2) {
+          const idx = Math.random() < 0.5 ? 0 : 1;                       // wybór w ciemno
+          musikOpen = { idx, up: R.curBid > 100 }; render();
+          toast(`${M.names[actor]} bierze ${idx === 0 ? 'lewy' : 'prawy'} musik` + (R.curBid > 100 ? ' – gra za więcej niż 100, więc go widzisz' : ' – gra za 100, więc go nie widzisz'), 2600);
+          await delay(R.curBid > 100 ? 2000 : 1100); if (stale()) break;
+          takeMusik(M, idx); musikOpen = false; render();
+        } else {
+          revealMusik();
+          await delay(1800); if (stale()) break;
+          takeMusik(M); musikOpen = false; render();
+        }
+        await delay(700); if (stale()) break;
       } else if (R.phase === 'give' || R.phase === 'discard') {
-        const [id, to] = aiGiveFor(M); giveCard(M, id, to); render(); await delay(500);
+        const [id, to] = aiGiveFor(M); giveCard(M, id, to); render(); await delay(500); if (stale()) break;
       } else if (R.phase === 'declare') {
         const v = aiDeclareFor(M); declare(M, v);
         bubble(actor, `gram za ${v}`, '', 2200); toast(`${M.names[actor]} gra za <b>${v}</b>`);
-        await delay(1200);
+        await delay(1200); if (stale()) break;
       } else if (R.phase === 'play') {
-        await delay(750);
+        await delay(750); if (stale()) break;
         await doPlay(actor, aiPlayFor(M, actor));
       }
       busy = false; save(); render();
     }
   } finally { stepping = false; busy = false; render(); }
+  if (stepAgain || gen !== myGen) { stepAgain = false; step(); }
 }
+let stepAgain = false;
 let musikOpen = false;
 function revealMusik() { musikOpen = true; render(); }
 async function doPlay(p, id) {
@@ -644,15 +677,20 @@ function whyNot(R, c) {
   return 'Musisz przebić atut, jeśli masz wyższy';
 }
 function humanBid(v) { if (busy || M.R.phase !== 'bid' || M.R.turn !== 0) return; if (doBid(M, 0, v)) { bubble(0, v ? String(v) : 'pas', v ? '' : 'pas'); save(); render(); step(); } }
-async function humanMusik() { if (busy || M.R.phase !== 'musik' || M.R.bidder !== 0) return; busy = true; revealMusik(); await delay(1200); takeMusik(M); musikOpen = false; busy = false; save(); render(); step(); }
+async function humanMusik(idx = 0) {
+  if (busy || M.R.phase !== 'musik' || M.R.bidder !== 0) return; busy = true;
+  if (M.n === 2) { musikOpen = { idx, up: true }; render(); await delay(1300); takeMusik(M, idx); }
+  else { revealMusik(); await delay(1200); takeMusik(M); }
+  musikOpen = false; busy = false; save(); render(); step();
+}
 function humanPick(id) {
   const R = M.R;
   if (R.phase === 'give') { picked = picked[0] === id ? [] : [id]; }
-  else if (R.phase === 'discard') { picked = picked.includes(id) ? picked.filter(x => x !== id) : picked.length < 4 ? [...picked, id] : picked; }
+  else if (R.phase === 'discard') { picked = picked.includes(id) ? picked.filter(x => x !== id) : picked.length < 2 ? [...picked, id] : picked; }
   render();
 }
 function humanGive(to) { if (!picked.length) return; giveCard(M, picked[0], to); picked = []; if (M.R.phase === 'declare') declareV = M.R.curBid; save(); render(); step(); }
-function humanDiscard() { if (picked.length !== 4) return; for (const id of picked) giveCard(M, id, null); picked = []; declareV = M.R.curBid; save(); render(); step(); }
+function humanDiscard() { if (picked.length !== 2) return; for (const id of picked) giveCard(M, id, null); picked = []; declareV = M.R.curBid; save(); render(); step(); }
 function humanDeclare() { if (declare(M, declareV)) { bubble(0, `gram za ${declareV}`); save(); render(); step(); } }
 
 // ---------- koniec rozdania / gry ----------
@@ -662,7 +700,8 @@ function showRoundEnd() {
     <td>${res.pts[p]}${R.melds[p].length ? ` <small>(w tym meld. ${R.melds[p].map(s => SUITS[s]).join(' ')})</small>` : ''}</td>
     <td class="${res.gains[p] < 0 ? 'neg' : 'made'}">${res.gains[p] > 0 ? '+' : ''}${res.gains[p]}${p !== R.bidder && res.gains[p] === 0 && M.history.length > 1 && M.history[M.history.length - 2].scores[p] >= 800 ? ' 🛢' : ''}</td><td><b>${M.scores[p]}</b></td></tr>`).join('');
   const head = res.made ? `${M.names[R.bidder]} ${R.bidder === 0 ? 'ugrałeś' : 'ugrał'} ${R.contract}! ✅` : `${M.names[R.bidder]} ${R.bidder === 0 ? 'nie ugrałeś' : 'nie ugrał'} ${R.contract} ❌`;
-  let html = `<h2>${head}</h2><table class="res" style="margin:0 auto 14px"><tr><th></th><th>punkty w rozdaniu</th><th>zapis</th><th>razem</th></tr>${rows}</table>`;
+  const mInfo = n === 2 && R.musikTo != null ? `<p>🂠 Ostatnią lewę wziął <b>${M.names[R.musikTo]}</b> – dostaje musik: ${[...R.discard, ...(R.deadMusik || [])].map(c => `<span class="mc ${RED[c.s] ? 'r' : 'b'}">${RANKS[c.r]}${SUITS[c.s]}</span>`).join('')} = <b>${cardPts([...R.discard, ...(R.deadMusik || [])])}</b> pkt</p>` : '';
+  let html = `<h2>${head}</h2>${mInfo}<table class="res" style="margin:0 auto 14px"><tr><th></th><th>punkty w rozdaniu</th><th>zapis</th><th>razem</th></tr>${rows}</table>`;
   if (M.over) {
     html += `<h2>${M.winner === 0 ? '🏆 Wygrałeś grę!' : `🏁 Grę wygrywa ${M.names[M.winner]}`}</h2><button class="btn main big" id="ovNext">🔄 Nowa gra</button>`;
     try { const k = 'tysiacWins_' + n, w = JSON.parse(localStorage.getItem(k) || '[0,0]'); w[M.winner === 0 ? 0 : 1]++; localStorage.setItem(k, JSON.stringify(w)); html += `<p>Twoje wygrane: ${w[0]} · komputera: ${w[1]}</p>`; } catch (e) {}
@@ -724,8 +763,19 @@ function render() {
     if (!can && badge) badge.remove();
   });
   // musik
-  const mus = R.musik.length ? R.musik : [];
-  mus.forEach((c, k) => place(c, musikOpen, CW * 0.85, C.x - (mus.length * (CW * 0.85 + 8) - 8) / 2 + k * (CW * 0.85 + 8), C.y - CH * 0.42, 50 + k));
+  const mw = CW * 0.85;
+  if (n === 2 && R.musiki) {
+    // dwa musiki po 2 karty; po wyborze wybrany idzie do ręki, drugi leży zakryty z boku
+    if (R.musik.length) R.musiki.forEach((pile, i) => pile.forEach((c, k) => {
+      const chosen = musikOpen && musikOpen.idx === i;
+      const e = place(c, chosen && (musikOpen.up), mw, C.x + (i === 0 ? -1 : 1) * (mw * 1.1) - mw / 2 + (k - 0.5) * mw * (chosen ? 1.08 : 0.3), C.y - CH * 0.42 - (chosen ? 14 : 0), 50 + i * 3 + k);
+      if (R.phase === 'musik' && R.bidder === 0 && !busy) { e.style.cursor = 'pointer'; e.onclick = () => humanMusik(i); }
+    }));
+    else if (R.deadMusik) R.deadMusik.forEach((c, k) => place(c, false, sw * 0.9, 18 + k * sw * 0.3, H * 0.62, 40 + k));
+  } else {
+    const mus = R.musik.length ? R.musik : [];
+    mus.forEach((c, k) => place(c, musikOpen, mw, C.x - (mus.length * (mw + 8) - 8) / 2 + k * (mw + 8), C.y - CH * 0.42, 50 + k));
+  }
   // odłożone (2 graczy) – zakryte przy grającym
   R.discard.forEach((c, k) => { const s = seatPos(R.bidder, W, H); place(c, false, sw * 0.8, (R.bidder === 0 ? 20 : s.x + sw * 2.2) + k * 4, R.bidder === 0 ? H - sw * 1.2 - 20 : s.y, 5 + k); });
   // lewa na stole
@@ -747,7 +797,9 @@ function render() {
     const role = R.phase !== 'bid' && p === R.bidder ? ` · gra za <b>${R.contract || R.curBid}</b>` : '';
     d.innerHTML = `<div class="nm">${M.names[p]}${beczka}</div><div><span class="sc">${M.scores[p]}</span> pkt${role}</div>` +
       (R.phase === 'play' || R.phase === 'end' ? `<div style="font-size:13px;opacity:.85">lewy: ${R.taken[p].length / n} · w rozdaniu: ${live}${R.melds[p].length ? ' (' + R.melds[p].map(x => SUITS[x]).join('') + ')' : ''}</div>` : '');
-    if (p === 0) { const hw = CW + stepH * Math.max(0, mine.length - 1); d.style.left = Math.min(PW - 70, hx0 + hw + 85) + 'px'; d.style.top = (hy + CH * 0.25) + 'px'; d.style.textAlign = 'left'; d.style.display = R.phase === 'bid' || R.phase === 'musik' || R.phase === 'declare' || R.phase === 'give' || R.phase === 'discard' ? 'none' : ''; }
+    if (p === 0) { const hw = CW + stepH * Math.max(0, mine.length - 1), room = PW - (hx0 + hw);
+      // brak miejsca obok kart – Twoje dane są w ramce po lewej
+      d.style.left = (hx0 + hw + 16) + 'px'; d.style.transform = 'none'; d.style.top = (hy + CH * 0.25) + 'px'; d.style.textAlign = 'left'; d.style.display = room < 190 || R.phase === 'bid' || R.phase === 'musik' || R.phase === 'declare' || R.phase === 'give' || R.phase === 'discard' ? 'none' : ''; }
     else { d.style.left = s.x + 'px'; d.style.top = s.y + sw * 1.4 + 6 + 'px'; }
     table.appendChild(d);
     const b = bubbles[p];
@@ -766,6 +818,8 @@ function renderInfo() {
   if (R.phase === 'bid') t = `<b>Licytacja</b> – najwyżej: <b>${R.curBid}</b> (${M.names[R.bidder]})`;
   else t = `Gra: <b>${M.names[R.bidder]}</b> za <b>${R.contract || R.curBid}</b>`;
   t += `<br>Atut: ${R.trump === null ? '<span style="opacity:.7">brak (jeszcze nikt nie meldował)</span>' : `<span id="trump">${SUIT_HTML(R.trump)}</span> ${SUIT_NAME[R.trump]}`}`;
+  if (R.phase === 'play' || R.phase === 'end') t += `<br>Ty: <b>${M.scores[0]}</b> pkt · lewy: ${R.taken[0].length / M.n} · w rozdaniu: <b>${roundPoints(R, 0)}</b>${R.melds[0].length ? ' (' + R.melds[0].map(x => SUITS[x]).join('') + ')' : ''}`;
+  if (M.n === 2 && R.deadMusik && R.phase !== 'end') t += `<br><span style="opacity:.85">🂠 Ostatnia lewa zabiera musik: 4 karty (2 odłożone + 2 nieznane)</span>`;
   if (R.phase === 'play') t += `<br>Lewa ${Math.min(R.tricks + 1, M.n === 3 ? 8 : 10)} z ${M.n === 3 ? 8 : 10}`;
   $('info').innerHTML = t;
 }
@@ -788,13 +842,14 @@ function renderPanel(hy) {
         (max < R.curBid + 70 && max <= 120 ? `<span class="msg" style="font-size:13px;opacity:.8">powyżej 120 tylko z meldunkiem (K+D w kolorze)</span>` : '') +
         (R.curBid + 70 <= max ? `<select id="bidSel">${(() => { let o = '<option value="">więcej…</option>'; for (let v = R.curBid + 70; v <= max; v += 10) o += `<option>${v}</option>`; return o; })()}</select>` : '');
     } else if (R.phase === 'musik' && R.bidder === 0) {
-      html = `<span class="msg">Wygrałeś licytację (${R.curBid}).</span><button class="btn big main" id="musikBtn">🂠 Odkryj musik</button>`;
+      html = M.n === 2 ? `<span class="msg">Wygrałeś licytację (${R.curBid}). Wybierz musik (w ciemno)${R.curBid > 100 ? ' – przeciwnik go zobaczy' : ' – przeciwnik go nie zobaczy'}:</span><button class="btn big main" data-mus="0">◀ lewy musik</button><button class="btn big main" data-mus="1">prawy musik ▶</button>`
+        : `<span class="msg">Wygrałeś licytację (${R.curBid}).</span><button class="btn big main" id="musikBtn">🂠 Odkryj musik</button>`;
     } else if (R.phase === 'give' && R.bidder === 0) {
       const left = [1, 2].filter(q => !R.give.includes(q));
       html = `<span class="msg">${picked.length ? 'Komu dać tę kartę?' : 'Kliknij kartę, którą chcesz oddać przeciwnikowi'}</span>` +
         left.map(q => `<button class="btn big main" data-give="${q}" ${picked.length ? '' : 'disabled'}>Daj → ${M.names[q]}</button>`).join('');
     } else if (R.phase === 'discard' && R.bidder === 0) {
-      html = `<span class="msg">Zaznacz 4 karty do odłożenia (ich punkty liczą się dla Ciebie): ${picked.length}/4</span><button class="btn big main" id="discBtn" ${picked.length === 4 ? '' : 'disabled'}>Odłóż</button>`;
+      html = `<span class="msg">Zaznacz 2 karty do odłożenia (ich punkty liczą się dla Ciebie): ${picked.length}/2</span><button class="btn big main" id="discBtn" ${picked.length === 2 ? '' : 'disabled'}>Odłóż</button>`;
     } else if (R.phase === 'declare' && R.bidder === 0) {
       const max = Math.max(R.curBid, maxBidFor(R.hands[0]));
       if (!declareV) declareV = R.curBid;
@@ -809,7 +864,8 @@ function renderPanel(hy) {
   P.style.left = (table.clientWidth - ($('sheet').offsetWidth + 20)) / 2 + 'px';
   P.querySelectorAll('[data-bid]').forEach(b => b.onclick = () => humanBid(+b.dataset.bid));
   if ($('bidSel')) $('bidSel').onchange = e => e.target.value && humanBid(+e.target.value);
-  if ($('musikBtn')) $('musikBtn').onclick = humanMusik;
+  if ($('musikBtn')) $('musikBtn').onclick = () => humanMusik(0);
+  P.querySelectorAll('[data-mus]').forEach(b => b.onclick = () => humanMusik(+b.dataset.mus));
   P.querySelectorAll('[data-give]').forEach(b => b.onclick = () => humanGive(+b.dataset.give));
   if ($('discBtn')) $('discBtn').onclick = humanDiscard;
   if ($('decMinus')) $('decMinus').onclick = () => { declareV -= 10; render(); };
@@ -843,7 +899,11 @@ function showHistory(idx = 'cur', fromEnd = false) {
     (bidDone ? `grał: <b>${nm(h.bidder)}</b> za <b>${h.contract}</b>${h.live ? '' : ` → ${h.made ? `<span class="made">ugrał ✔ (${h.pts[h.bidder]} pkt)</span>` : `<span class="neg">nie ugrał ✘ (${h.pts[h.bidder]} pkt)</span>`}`}` : 'trwa licytacja') + `</div>`;
   // karty na początku
   html += `<h3>🂠 Karty na początku</h3><table>` + [...Array(n).keys()].map(p => `<tr><td style="width:110px"><b>${nm(p)}</b></td><td>${open || p === 0 ? mcs(D.hands[p]) : D.hands[p].map(() => '<span class="mc dn">?</span>').join('')}</td></tr>`).join('') +
-    `<tr><td><b>Musik</b></td><td>${musikTaken ? mcs(D.musik) : D.musik.map(() => '<span class="mc dn">?</span>').join('')}</td></tr></table>`;
+    (n === 2 && D.musik.length === 4 ? [0, 1].map(i => {
+      const pile = D.musik.slice(i * 2, i * 2 + 2), chosen = D.musikChoice === i, taken = D.musikChoice !== undefined;
+      const see = open || (taken && chosen && (h.bidder === 0 || D.musikPublic));
+      return `<tr><td><b>Musik ${i === 0 ? 'lewy' : 'prawy'}</b></td><td>${see ? mcs(pile) : pile.map(() => '<span class="mc dn">?</span>').join('')} ${taken ? (chosen ? `<small>← wziął ${nm(h.bidder)}${D.musikPublic ? '' : ' (przy grze za 100 widział go tylko grający)'}</small>` : `<small>← odpadł${open ? ' (nikt go nie widział)' : ', leży zakryty'}</small>`) : ''}</td></tr>`;
+    }).join('') : `<tr><td><b>Musik</b></td><td>${musikTaken ? mcs(D.musik) : D.musik.map(() => '<span class="mc dn">?</span>').join('')}</td></tr>`) + `</table>`;
   // licytacja
   html += `<h3>🗣️ Licytacja</h3><div>${D.bidLog.map((b, i) => `${nm(b.p)}: <b>${b.v ? b.v : 'pas'}</b>${i === 0 ? ' <small>(obowiązkowo)</small>' : ''}`).join(' → ')}</div>`;
   if (open && D.aiInfo) html += `<div style="font-size:13px;opacity:.85;margin-top:4px">🤖 Jak liczył komputer: ` + Object.entries(D.aiInfo).map(([p, a]) =>
@@ -851,7 +911,7 @@ function showHistory(idx = 'cur', fromEnd = false) {
   // oddane / odłożone
   if (musikTaken) {
     if (n === 3 && D.gives.length) html += `<h3>🤲 ${nm(h.bidder)} ${h.bidder === 0 ? 'oddałeś' : 'oddał'}</h3><div>` + D.gives.map(g => `${nm(g.to)}: ${open || h.bidder === 0 || g.to === 0 ? mc(g.c) : '<span class="mc dn">?</span>'}`).join(' · ') + `</div>`;
-    if (n === 2 && D.discard.length) html += `<h3>📥 Odłożone przez: ${nm(h.bidder)} (${open || h.bidder === 0 ? cardPts(D.discard) + ' pkt' : '?'})</h3><div>${open || h.bidder === 0 ? mcs(D.discard) : D.discard.map(() => '<span class="mc dn">?</span>').join('')}</div>`;
+    if (n === 2 && D.discard.length) html += `<h3>📥 Odłożone przez: ${nm(h.bidder)} ${open || h.bidder === 0 ? `(${cardPts(D.discard)} pkt)` : ''} – trafiają do musiku dla zwycięzcy ostatniej lewy</h3><div>${open || h.bidder === 0 ? mcs(D.discard) : D.discard.map(() => '<span class="mc dn">?</span>').join('')}</div>`;
     if (!h.live || ['play', 'end'].includes(h.phase)) html += `<div style="margin-top:6px">${nm(h.bidder)} gra za <b>${h.contract}</b>${h.contract > D.bid ? ` <small>(wylicytowane ${D.bid}, podbite po musiku)</small>` : ''}</div>`;
   }
   // lewy
@@ -864,9 +924,10 @@ function showHistory(idx = 'cur', fromEnd = false) {
       const cells = t.cards.map((x, k) => `<span style="white-space:nowrap"><small>${nm(x.p)}:</small> ${mc(x.c, x.p === t.winner ? 'win' : '')}${k === 0 && t.meld !== null ? ` <b style="color:#ffd54a">💍 ${MELD[t.meld]}</b>` : ''}</span>`).join(' &nbsp;');
       return `<tr><td>${i + 1}.</td><td>${cells}${t.trump !== null ? ` <small style="opacity:.7">atut ${SUITS[t.trump]}</small>` : ''}</td><td>${t.winner === null ? '<i>w trakcie</i>' : `<b>${nm(t.winner)}</b>`}</td><td>${t.pts}</td></tr>`;
     }).join('') + `</table>`;
-    html += `<h3>🧮 Punkty</h3><table><tr><th>gracz</th><th>z kart</th><th>meldunki</th>${n === 2 ? '<th>odłożone</th>' : ''}<th>razem</th>${h.live ? '' : '<th>zapis</th>'}</tr>` + [...Array(n).keys()].map(p => {
-      const ml = D.melds[p].reduce((a, s) => a + MELD[s], 0), disc = p === h.bidder && (open || p === 0) ? cardPts(D.discard) : 0;
-      return `<tr><td><b>${nm(p)}</b></td><td>${sum[p]}</td><td>${ml ? D.melds[p].map(s => `${SUITS[s]} ${MELD[s]}`).join(', ') : '–'}</td>${n === 2 ? `<td>${p === h.bidder ? (open || p === 0 ? disc : '?') : ''}</td>` : ''}<td><b>${sum[p] + ml + disc}</b></td>${h.live ? '' : `<td class="${h.gains[p] < 0 ? 'neg' : 'made'}">${h.gains[p] > 0 ? '+' : ''}${h.gains[p]}</td>`}</tr>`;
+    html += `<h3>🧮 Punkty</h3><table><tr><th>gracz</th><th>z kart</th><th>meldunki</th>${n === 2 ? '<th>musik (ost. lewa)</th>' : ''}<th>razem</th>${h.live ? '' : '<th>zapis</th>'}</tr>` + [...Array(n).keys()].map(p => {
+      const ml = D.melds[p].reduce((a, s) => a + MELD[s], 0), mTo = cur ? M.R.musikTo : D.musikTo;
+      const disc = open && mTo === p ? cardPts([...D.discard, ...(D.dead || [])]) : 0;
+      return `<tr><td><b>${nm(p)}</b></td><td>${sum[p]}</td><td>${ml ? D.melds[p].map(s => `${SUITS[s]} ${MELD[s]}`).join(', ') : '–'}</td>${n === 2 ? `<td>${mTo === p && open ? disc : open ? '–' : '<i>po ostatniej lewie</i>'}</td>` : ''}<td><b>${sum[p] + ml + disc}</b></td>${h.live ? '' : `<td class="${h.gains[p] < 0 ? 'neg' : 'made'}">${h.gains[p] > 0 ? '+' : ''}${h.gains[p]}</td>`}</tr>`;
     }).join('') + `</table>`;
   } else if (bidDone) html += `<h3>✋ Lewy</h3><div style="opacity:.75">Jeszcze nie zagrano żadnej lewy.</div>`;
   if (cur) html += `<p style="opacity:.75;font-size:13px">Karty przeciwników zobaczysz po zakończeniu rozdania.</p>`;
@@ -884,7 +945,7 @@ const RULES_HTML = () => `<div class="rules">
   Melduje się, <b>wychodząc</b> królem lub damą z pary – ${$('firstMeld').checked ? 'także w pierwszym wyjściu (opcja „💍 meldunek od 1. lewy” jest włączona)' : 'ale dopiero, gdy wziąłeś już jakąś lewę (opcja „💍 meldunek od 1. lewy” jest wyłączona)'}. Ten kolor staje się <b>atutem</b> (do następnego meldunku). Karta, którą można zameldować, ma znaczek 💍.<br>
   🤖 <b>Komputer</b> przed licytacją rozgrywa w myślach ok. 160 możliwych rozkładów pozostałych kart (w tym musiku) i sprawdza, jak często ugrałby daną kwotę. Licytuje, jeśli szansa jest wystarczająca dla jego stylu (ostrożny ~65%, normalny ~50%, odważny ~35%), z odrobiną losu. Ryzykuje bardziej, gdy przegrywa albo jest na beczce. Po musiku wybiera kwotę, która mu się najbardziej opłaca.<br>
   🗣️ <b>Licytacja</b>: gracz po rozdającym musi powiedzieć 100. Potem przebija się co 10 albo pasuje. Powyżej 120 można licytować tylko mając meldunek.<br>
-  🂠 <b>Musik</b>: ${M && M.n === 2 ? '<b>2 graczy</b>: po 10 kart, musik 4 karty. Wygrywający licytację bierze musik i odkłada 4 karty – ich punkty liczą się dla niego.' : '<b>3 graczy</b>: po 7 kart, musik 3 karty. Wygrywający licytację bierze musik (wszyscy go widzą) i oddaje po 1 karcie każdemu przeciwnikowi.'}
+  🂠 <b>Musik</b>: ${M && M.n === 2 ? '<b>2 graczy</b>: po 10 kart i <b>dwa musiki po 2 karty</b>. Wygrywający licytację wybiera jeden musik w ciemno, bierze go i odkłada 2 karty. Drugi musik odpada – leży zakryty do końca rozdania. <b>Kto weźmie ostatnią lewę, dostaje te 4 karty</b> (2 odłożone + 2 z odrzuconego musiku) i dolicza ich punkty. Wybrany musik widzi przeciwnik tylko wtedy, gdy gra jest za więcej niż 100 – przy grze za 100 widzi go tylko grający.' : '<b>3 graczy</b>: po 7 kart, musik 3 karty. Wygrywający licytację bierze musik (wszyscy go widzą) i oddaje po 1 karcie każdemu przeciwnikowi.'}
   Potem mówi, <b>za ile gra</b> (może podbić).<br>
   ✋ <b>Gra</b>: zaczyna grający. Trzeba dołożyć do koloru i <b>przebić, jeśli się da</b>. Bez koloru trzeba dać atut (i przebić atut, jeśli się da). Lewę bierze najwyższy atut, a bez atutu – najwyższa karta wyjściowego koloru.<br>
   📋 <b>Zapis</b>: grający, jeśli zdobył co najmniej tyle, za ile grał – dostaje tę liczbę, jeśli nie – tyle traci. Pozostali zapisują swoje punkty zaokrąglone do 10.<br>
@@ -925,6 +986,7 @@ new ResizeObserver(() => { table.style.top = $('top').offsetHeight + 'px'; rende
   let saved = null; try { saved = JSON.parse(localStorage.getItem('tysiacSave') || 'null'); } catch (e) {}
   if (saved && saved.R && !saved.over) {
     M = saved; musikOpen = false; M.R.firstMeld = $('firstMeld').checked; M.style = $('style').value;
+    if (M.n === 2 && !M.R.musiki && M.R.phase !== 'end') { startRound(); toast('Nowe zasady musiku – zaczynam nowe rozdanie (zapis zostaje)'); return; }
     if (M.R.phase === 'end') { render(); showRoundEnd(); } else { render(); step(); }
     toast('Wczytano zapisaną grę');
   } else {
