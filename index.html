@@ -62,6 +62,7 @@
   <span id="g2opts" style="display:none;gap:8px;align-items:center"></span>
   <span style="opacity:.6">|</span>
   <button class="btn" id="newBtn">🔄 Nowa gra</button>
+  <button class="btn" id="restartBtn" title="Zagraj to samo rozdanie od początku (R)">⏮ Od nowa</button>
   <button class="btn" id="undoBtn" title="Cofnij (Z)">↶ Cofnij</button>
   <button class="btn" id="hintBtn" title="Podpowiedź (H)">💡 Podpowiedź</button>
   <button class="btn" id="autoBtn" style="display:none">⚡ Dokończ</button>
@@ -84,6 +85,7 @@
   <h2>🎉 Wygrana!</h2>
   <p id="winInfo"></p>
   <button class="btn on" id="againBtn">🔄 Nowa gra</button>
+  <button class="btn" id="sameBtn">⏮ To samo rozdanie</button>
 </div></div>
 <div class="overlay" id="rulesBox"><div class="box">
   <h2 id="rulesTitle">❔ Zasady</h2>
@@ -311,7 +313,7 @@ function getDeal(key) {
 const dealKey = () => `${mode === 'hard' ? 3 : 1}_${rule}`;
 startWorker();
 
-let dealing = false, pendingStart = null;
+let dealing = false, pendingStart = null, lastDeal = null;
 let rule = 'suit';
 try { rule = localStorage.getItem('pasjansRule') || 'suit'; } catch (e) {}
 function newGame(m = mode, r = rule) {
@@ -357,7 +359,7 @@ function updateModeButtons() {
 }
 function startGame(D) {
   if (ACTIVE !== 'osiem') { pendingStart = D; return; }     // rozdanie przyszło, gdy grasz w inną grę
-  pendingStart = null;
+  pendingStart = null; lastDeal = D;
   const cols = D.cols.map(col => col.map(c => ({ s: c.s, r: c.r, id: c.s * 13 + c.r, up: c.up })));
   G = { cols, stock: D.stock.map(c => ({ s: c.s, r: c.r, id: c.s * 13 + c.r, up: false })), waste: [], found: [[], [], [], []], moves: 0, passes: 0 };
   history = []; t0 = performance.now(); tEnd = null;
@@ -916,7 +918,18 @@ function dGet(key) {
 // ---------- nowa gra ----------
 let nextId2 = 0;
 const mk = c => c ? ({ s: c.s, r: c.r, up: !!c.up, id: nextId2++ }) : null;
-let dealing2 = false;
+let dealing2 = false, H2start = null;
+// to samo rozdanie od początku (stan zapamiętany przy rozdaniu)
+function restart2() {
+  if (!H2start || dealing2 || busy2) return;
+  H2 = JSON.parse(H2start);
+  hist2 = []; t20 = performance.now(); tEnd2 = null;
+  $('winBox').style.display = 'none';
+  for (const e of els2.values()) e.remove(); els2.clear();
+  layout2(); render2(true); renderBar2();
+  showMsg('⏮ To samo rozdanie od początku');
+  if (H2.game === 'freecell') autoPlay2();
+}
 function newGame2(game = ACTIVE, opt, no) {
   const info = GAME_INFO[game];
   if (opt == null) { try { opt = +localStorage.getItem('pasjansOpt_' + game) || info.def; } catch (e) { opt = info.def; } }
@@ -926,6 +939,7 @@ function newGame2(game = ACTIVE, opt, no) {
   const start = (tab, stock, extra = {}) => {
     H2 = Object.assign({ game, opt, tab: tab.map(c => c.map(mk)), stock: (stock || []).map(mk), waste: [], found: [...Array(game === 'forty' ? 8 : 4)].map(() => []),
       cells: [[], [], [], []], done: [], peak: [], moves: 0, redeals: 0, pass: 0, sel: null }, extra);
+    H2start = JSON.stringify(H2);
     hist2 = []; t20 = performance.now(); tEnd2 = null;
     $('winBox').style.display = 'none';
     for (const e of els2.values()) e.remove(); els2.clear();
@@ -1534,6 +1548,13 @@ $('gameSel').onchange = () => { $('gameSel').blur(); switchGame($('gameSel').val
 // wspólne przyciski: działają dla wybranej gry
 $('newBtn').onclick = () => ACTIVE === 'osiem' ? newGame() : newGame2(ACTIVE, H2 && H2.game === ACTIVE ? H2.opt : null);
 $('againBtn').onclick = $('newBtn').onclick;
+function restartAny() {
+  if (ACTIVE === 'osiem') { if (lastDeal && !dealing) { startGame(lastDeal); renderModeInfo(); showMsg('⏮ To samo rozdanie od początku'); } }
+  else restart2();
+}
+$('restartBtn').onclick = restartAny;
+$('sameBtn').onclick = restartAny;
+addEventListener('keydown', e => { if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return; if (e.key === 'r' || e.key === 'R') restartAny(); });
 $('undoBtn').onclick = () => ACTIVE === 'osiem' ? undo() : undo2();
 $('hintBtn').onclick = () => ACTIVE === 'osiem' ? hint() : hint2();
 $('autoBtn').onclick = () => ACTIVE === 'osiem' ? autoFinish() : finish2();
@@ -1541,7 +1562,7 @@ $('rulesBtn').onclick = () => {
   $('rulesOsiem').style.display = ACTIVE === 'osiem' ? '' : 'none';
   $('rulesG2').style.display = ACTIVE === 'osiem' ? 'none' : '';
   $('rulesTitle').textContent = '❔ Zasady – ' + GAME_INFO[ACTIVE].name;
-  if (ACTIVE !== 'osiem') $('rulesG2').innerHTML = RULES2[ACTIVE] + (CLICK(ACTIVE) ? '<br>⌨️ Z – cofnij, H – podpowiedź, spacja – zapas.' : '<br>🖱️ Przeciągaj karty albo <b>klikaj</b> – karta sama pójdzie w najlepsze miejsce. Z – cofnij, H – podpowiedź, spacja – zapas.');
+  if (ACTIVE !== 'osiem') $('rulesG2').innerHTML = RULES2[ACTIVE] + (CLICK(ACTIVE) ? '<br>⌨️ Z – cofnij, R – to samo rozdanie od nowa, H – podpowiedź, spacja – zapas.' : '<br>🖱️ Przeciągaj karty albo <b>klikaj</b> – karta sama pójdzie w najlepsze miejsce. Z – cofnij, R – to samo rozdanie od nowa, H – podpowiedź, spacja – zapas.');
   $('rulesBox').style.display = 'flex';
 };
 // ➖/➕ – wielkość kart dla wszystkich gier
@@ -1560,7 +1581,7 @@ dStart();
 let startGameSel = 'osiem'; try { startGameSel = localStorage.getItem('pasjansGame') || 'osiem'; } catch (e) {}
 switchGame(startGameSel);
 if (startGameSel !== 'klondike') dPrepare('klondike_1');
-window.__p2 = { get H() { return H2; }, newGame2, switchGame, move2, legal2, stock2, moves2, clickMoves, clickCard, best2, undo2, dealFreeCell, capacity, finish2, redeal2, get busy() { return busy2; }, get dealing() { return dealing2; } };
+window.__p2 = { restartAny, get H() { return H2; }, newGame2, switchGame, move2, legal2, stock2, moves2, clickMoves, clickCard, best2, undo2, dealFreeCell, capacity, finish2, redeal2, get busy() { return busy2; }, get dealing() { return dealing2; } };
 
 </script>
 </body>
