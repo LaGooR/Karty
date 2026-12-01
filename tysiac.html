@@ -489,7 +489,48 @@ function aiDeclare(M, rand = Math.random) {
   }
   return bestV;
 }
-if (typeof module !== 'undefined') module.exports = { aiBidOld, aiDeclareOld, mcPoints, newMatch, newRound, doBid, canBid, takeMusik, giveCard, declare, legalCards, playCard, isMeld, aiBid, aiGive, aiDeclare, aiPlay, handValue, maxBidFor, meldsIn, cardPts, MELD };
+
+// ============================================================
+// UCZCIWOŚĆ: komputer dostaje tylko to, co widziałby prawdziwy gracz przy stole
+//  – swoje karty, liczbę kart u innych, zagrane karty, licytację, zapis,
+//  – musik dopiero, gdy został odkryty; karty oddane/odłożone tylko, jeśli to on je oddał/odłożył albo dostał.
+// Wszystkie decyzje komputera idą przez playerView – reszta stanu do niego nie dociera.
+// ============================================================
+const HIDDEN = () => ({ s: -1, r: 0, id: -1, hidden: true });
+function playerView(M, p) {
+  const R = M.R, n = M.n;
+  const V = { n, names: M.names.slice(), scores: M.scores.slice(), style: M.style, dealer: M.dealer, over: M.over,
+    history: M.history.map(h => ({ bidder: h.bidder, contract: h.contract, made: h.made, gains: h.gains.slice(), scores: h.scores.slice() })) };
+  const copy = c => ({ s: c.s, r: c.r, id: c.id });
+  const iAmBidder = R.bidder === p && R.phase !== 'bid';
+  const gives = (R.hist ? R.hist.gives : []).filter(g => iAmBidder || g.to === p).map(g => ({ c: copy(g.c), to: g.to }));
+  V.R = {
+    phase: R.phase, n,
+    hands: R.hands.map((h, q) => q === p ? h.map(copy) : h.map(HIDDEN)),
+    musik: R.musik.map(HIDDEN),                                   // zakryty (po odkryciu i tak trafia do ręki grającego)
+    musikShown: R.musikShown ? R.musikShown.map(copy) : undefined, // odkryty musik widzieli wszyscy
+    bids: R.bids.slice(), passed: R.passed.slice(), curBid: R.curBid, bidder: R.bidder, turn: R.turn,
+    contract: R.contract, trump: R.trump, melds: R.melds.map(m => m.slice()),
+    taken: R.taken.map(t => t.map(copy)),                         // zagrane karty widział każdy
+    discard: R.discard.map(c => iAmBidder ? copy(c) : HIDDEN()),
+    trick: R.trick.map(t => ({ p: t.p, c: copy(t.c) })), leader: R.leader, tricks: R.tricks,
+    give: R.give ? R.give.slice() : undefined, firstMeld: R.firstMeld,
+    hist: { gives },                                              // bez rąk startowych!
+    aiMax: R.aiMax ? { [p]: R.aiMax[p] } : undefined, log: []
+  };
+  return V;
+}
+// decyzje komputera – zawsze na widoku gracza
+function aiBidFor(M, p, rand) {
+  const V = playerView(M, p), v = aiBid(V, p, rand);
+  M.R.aiMax = M.R.aiMax || {}; M.R.aiMax[p] = V.R.aiMax[p];
+  if (V.R.aiInfo && V.R.aiInfo[p]) { M.R.aiInfo = M.R.aiInfo || {}; M.R.aiInfo[p] = V.R.aiInfo[p]; }
+  return v;
+}
+function aiGiveFor(M) { return aiGive(playerView(M, M.R.bidder)); }
+function aiDeclareFor(M, rand) { return aiDeclare(playerView(M, M.R.bidder), rand); }
+function aiPlayFor(M, p) { return aiPlay(playerView(M, p), p); }
+if (typeof module !== 'undefined') module.exports = { playerView, aiBidFor, aiGiveFor, aiDeclareFor, aiPlayFor, aiBidOld, aiDeclareOld, mcPoints, newMatch, newRound, doBid, canBid, takeMusik, giveCard, declare, legalCards, playCard, isMeld, aiBid, aiGive, aiDeclare, aiPlay, handValue, maxBidFor, meldsIn, cardPts, MELD };
 
 </script>
 <script>
@@ -542,7 +583,7 @@ async function step() {
       busy = true; render();
       if (R.phase === 'bid') {
         await delay(900);
-        const v = aiBid(M, actor);
+        const v = aiBidFor(M, actor);
         doBid(M, actor, v);
         bubble(actor, v ? String(v) : 'pas', v ? '' : 'pas', 1700);
       } else if (R.phase === 'musik') {
@@ -552,14 +593,14 @@ async function step() {
         takeMusik(M); musikOpen = false; render();
         await delay(700);
       } else if (R.phase === 'give' || R.phase === 'discard') {
-        const [id, to] = aiGive(M); giveCard(M, id, to); render(); await delay(500);
+        const [id, to] = aiGiveFor(M); giveCard(M, id, to); render(); await delay(500);
       } else if (R.phase === 'declare') {
-        const v = aiDeclare(M); declare(M, v);
+        const v = aiDeclareFor(M); declare(M, v);
         bubble(actor, `gram za ${v}`, '', 2200); toast(`${M.names[actor]} gra za <b>${v}</b>`);
         await delay(1200);
       } else if (R.phase === 'play') {
         await delay(750);
-        await doPlay(actor, aiPlay(M, actor));
+        await doPlay(actor, aiPlayFor(M, actor));
       }
       busy = false; save(); render();
     }
