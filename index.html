@@ -49,7 +49,7 @@
 <div id="top">
   <h1>🂡 Pasjans</h1>
   <select id="gameSel" class="btn" style="padding:5px 8px;min-width:240px" title="Wybierz grę">
-    <option value="osiem">🃏 Pasjans 8 kolumn</option><option value="klondike">♠ Klondike</option><option value="freecell">🅿️ FreeCell</option><option value="spider">🕷️ Pająk</option><option value="yukon">♟️ Szachownica (Yukon)</option><option value="forty">🦹 Czterdziestu złodziei</option><option value="lucie">🌸 Ogród (La Belle Lucie)</option><option value="golf">⛳ Golf</option><option value="tripeaks">🏔️ TriPeaks</option><option value="pyramid">🔺 Piramida</option>
+    <option value="osiem">🃏 Pasjans 8 kolumn</option><option value="klondike">♠ Klondike</option><option value="freecell">🅿️ FreeCell</option><option value="spider">🕷️ Pająk</option><option value="yukon">♟️ Szachownica (Yukon)</option><option value="forty">🦹 Czterdziestu złodziei</option><option value="lucie">🌸 Ogród (La Belle Lucie)</option><option value="golf">⛳ Golf</option><option value="tripeaks">🏔️ TriPeaks</option><option value="pyramid">🔺 Piramida</option><option value="tysiac">🃏 Tysiąc – z komputerem ↗</option>
   </select>
   <span id="osiemBar" style="display:contents">
   <button class="btn" id="easyBtn">Łatwy (1 karta)</button>
@@ -1544,7 +1544,7 @@ function switchGame(g) {
   else if (!H2 || H2.game !== g) newGame2(g);
   else { layout2(); render2(true); }
 }
-$('gameSel').onchange = () => { $('gameSel').blur(); switchGame($('gameSel').value); };
+$('gameSel').onchange = () => { $('gameSel').blur(); if ($('gameSel').value === 'tysiac') { $('gameSel').value = ACTIVE; location.href = 'tysiac.html'; return; } switchGame($('gameSel').value); };
 // wspólne przyciski: działają dla wybranej gry
 $('newBtn').onclick = () => ACTIVE === 'osiem' ? newGame() : newGame2(ACTIVE, H2 && H2.game === ACTIVE ? H2.opt : null);
 $('againBtn').onclick = $('newBtn').onclick;
