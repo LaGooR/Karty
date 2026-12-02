@@ -532,7 +532,9 @@ function playerView(M, p) {
     discard: R.discard.map(c => iAmBidder ? copy(c) : HIDDEN()),
     trick: R.trick.map(t => ({ p: t.p, c: copy(t.c) })), leader: R.leader, tricks: R.tricks,
     give: R.give ? R.give.slice() : undefined, firstMeld: R.firstMeld,
-    hist: { gives },                                              // bez rąk startowych!
+    hist: { gives, tricks: (R.hist ? R.hist.tricks : []).map(t => ({ cards: t.cards.map(x => ({ p: x.p, c: copy(x.c) })), winner: t.winner, trump: t.trump })) },   // bez rąk startowych!
+    musikPublic: R.musikPublic, musikTo: R.musikTo,
+    deadCount: R.deadMusik ? R.deadMusik.length : 0,
     aiMax: R.aiMax ? { [p]: R.aiMax[p] } : undefined, log: []
   };
   return V;
@@ -546,8 +548,198 @@ function aiBidFor(M, p, rand) {
 }
 function aiGiveFor(M) { return aiGive(playerView(M, M.R.bidder)); }
 function aiDeclareFor(M, rand) { return aiDeclare(playerView(M, M.R.bidder), rand); }
-function aiPlayFor(M, p) { return aiPlay(playerView(M, p), p); }
-if (typeof module !== 'undefined') module.exports = { playerView, aiBidFor, aiGiveFor, aiDeclareFor, aiPlayFor, aiBidOld, aiDeclareOld, mcPoints, newMatch, newRound, doBid, canBid, takeMusik, giveCard, declare, legalCards, playCard, isMeld, aiBid, aiGive, aiDeclare, aiPlay, handValue, maxBidFor, meldsIn, cardPts, MELD };
+function aiPlayFor(M, p, rand) { return aiPlayMC(playerView(M, p), p, rand); }
+
+// ============================================================
+// ZAGRYWANIE Z GŁOWĄ: dla każdej karty, którą wolno zagrać, komputer rozgrywa w myślach resztę rozdania
+// na ~40 możliwych rozkładach kart, których nie widzi (zgodnych z tym, co wiadomo: kto nie miał koloru / atutu),
+// i wybiera kartę, która najczęściej daje dobry wynik. Widzi tylko swój widok stołu (playerView).
+// ============================================================
+// czego kto nie ma: wnioskujemy z zagranych lew (nie dołożył do koloru → nie ma go; nie dał atutu → nie ma atutów)
+function inferVoids(V) {
+  const n = V.n, voids = [...Array(n)].map(() => new Set());
+  const scan = (cards, trump) => {
+    if (!cards.length) return;
+    const led = cards[0].c.s;
+    for (const x of cards.slice(1)) {
+      if (x.c.s !== led) { voids[x.p].add(led); if (trump !== null && trump !== undefined && x.c.s !== trump) voids[x.p].add(trump); }
+    }
+  };
+  for (const t of V.R.hist.tricks || []) scan(t.cards, t.trump);
+  scan(V.R.trick, V.R.trump);
+  return voids;
+}
+function allCards() { const a = []; for (let s = 0; s < 4; s++) for (const r of T_RANKS) a.push({ s, r, id: s * 14 + r }); return a; }
+// losowy rozkład ukrytych kart zgodny z wiedzą gracza p
+function sampleWorld(V, p, voids, rand) {
+  const R = V.R, n = V.n;
+  const seen = new Set();
+  R.hands[p].forEach(c => seen.add(c.id));
+  R.taken.forEach(t => t.forEach(c => seen.add(c.id)));
+  R.trick.forEach(t => seen.add(t.c.id));
+  R.discard.forEach(c => { if (!c.hidden) seen.add(c.id); });
+  // karty, które p wie, gdzie są (oddał je / dostał) i jeszcze nie zagrane
+  const fixed = [...Array(n)].map(() => []);
+  for (const g of R.hist.gives) if (g.to !== p && !seen.has(g.c.id)) { fixed[g.to].push(g.c); seen.add(g.c.id); }
+  const unknown = allCards().filter(c => !seen.has(c.id));
+  // miejsca: ręce innych graczy + (2 graczy) odłożone (jeśli ukryte) + odrzucony musik
+  const slots = [];
+  for (let q = 0; q < n; q++) if (q !== p) slots.push({ q, cap: R.hands[q].length - fixed[q].length, cards: fixed[q].slice() });
+  const hiddenDisc = R.discard.filter(c => c.hidden).length;
+  if (hiddenDisc) slots.push({ q: 'disc', cap: hiddenDisc, cards: [] });
+  if (R.deadCount) slots.push({ q: 'dead', cap: R.deadCount, cards: [] });
+  const total = slots.reduce((a, s) => a + s.cap, 0);
+  if (total !== unknown.length) return null;            // coś się nie zgadza – nie zgadujemy
+  const allowed = (c, sl) => typeof sl.q !== 'number' || !voids[sl.q].has(c.s);
+  for (let tries = 0; tries < 40; tries++) {
+    const caps = slots.map(s => s.cap), got = slots.map(s => s.cards.slice());
+    const cards = shuf(unknown.slice(), rand)
+      .sort((a, b) => slots.filter(s => allowed(a, s)).length - slots.filter(s => allowed(b, s)).length);
+    let ok = true;
+    for (const c of cards) {
+      const opts = slots.map((s, i) => i).filter(i => caps[i] > 0 && (tries < 30 ? allowed(c, slots[i]) : true));
+      if (!opts.length) { ok = false; break; }
+      let tot = opts.reduce((a, i) => a + caps[i], 0), x = rand() * tot, pick = opts[0];
+      for (const i of opts) { x -= caps[i]; if (x < 0) { pick = i; break; } }
+      got[pick].push(c); caps[pick]--;
+    }
+    if (ok) return slots.map((s, i) => ({ q: s.q, cards: got[i] }));
+  }
+  return null;
+}
+// symulacja: pełny stan gry z wylosowanego świata
+function worldState(V, p, world) {
+  const R = V.R, n = V.n;
+  const hands = R.hands.map((h, q) => q === p ? h.map(c => ({ ...c })) : []);
+  let disc = R.discard.filter(c => !c.hidden).map(c => ({ ...c })), dead = [];
+  for (const w of world) {
+    if (w.q === 'disc') disc = w.cards.map(c => ({ ...c }));
+    else if (w.q === 'dead') dead = w.cards.map(c => ({ ...c }));
+    else hands[w.q] = w.cards.map(c => ({ ...c }));
+  }
+  const S = { n, names: V.names, scores: V.scores.slice(), dealer: 0, history: [], over: false };
+  S.R = { phase: 'play', hands, musik: [], bids: [], passed: [], curBid: R.curBid, bidder: R.bidder, turn: R.turn, contract: R.contract,
+    trump: R.trump, melds: R.melds.map(m => m.slice()), taken: R.taken.map(t => t.map(c => ({ ...c }))), discard: disc, deadMusik: dead,
+    trick: R.trick.map(t => ({ p: t.p, c: { ...t.c } })), leader: R.leader, lastTrick: null, tricks: R.tricks, log: [], firstMeld: R.firstMeld };
+  return S;
+}
+// ocena końca rozdania z punktu widzenia gracza p
+function utilityFor(S, p) {
+  const R = S.R, b = R.bidder, n = S.n;
+  const pts = [...Array(n).keys()].map(q => roundPoints(R, q));
+  const made = pts[b] >= R.contract;
+  if (p === b) return (made ? 1000 : 0) + pts[b];
+  return -(made ? 1000 : 0) - pts[b] + 0.4 * pts[p];
+}
+function aiPlayMC(V, p, rand = Math.random, worlds = 40) {
+  const R = V.R, legal = legalCards(R, p);
+  if (legal.length === 1) return legal[0].id;
+  const voids = inferVoids(V);
+  const score = new Map(legal.map(c => [c.id, 0]));
+  let used = 0;
+  for (let w = 0; w < worlds; w++) {
+    const world = sampleWorld(V, p, voids, rand);
+    if (!world) continue;
+    used++;
+    const exact = V.n === 2 ? ddSolver(R.bidder, 0, R.firstMeld) : null;   // musik doliczamy niżej (zależy od świata)
+    let solver = null;
+    for (const c of legal) {
+      const S = worldState(V, p, world);
+      if (!playCard(S, p, c.id)) continue;
+      let u;
+      if (S.R.phase !== 'play') u = utilityFor(S, p);
+      else {
+        if (exact && !solver) solver = ddSolver(R.bidder, cardPts([...S.R.discard, ...S.R.deadMusik]), R.firstMeld);
+        const mk = solver ? ddMakes(S, solver) : null;
+        playOut(S);
+        u = utilityFor(S, p);
+        if (mk !== null && mk !== undefined) {          // wynik dokładny zastępuje „ugrał / nie ugrał” z prostego rozegrania
+          const madeH = roundPoints(S.R, S.R.bidder) >= S.R.contract;
+          const sign = p === S.R.bidder ? 1 : -1;
+          u += sign * 1000 * ((mk ? 1 : 0) - (madeH ? 1 : 0));
+        }
+      }
+      score.set(c.id, score.get(c.id) + u);
+    }
+  }
+  if (!used) return aiPlay(V, p);                      // awaryjnie – prosta strategia
+  let best = legal[0], bv = -Infinity;
+  for (const c of legal) { const v = score.get(c.id) + (rand() - 0.5) * 1e-6; if (v > bv) { bv = v; best = c; } }
+  return best.id;
+}
+
+// ============================================================
+// 2 GRACZY: dokładne liczenie każdego wylosowanego rozkładu („czy grający ugra kontrakt przy najlepszej grze obu stron”)
+// karty jako bity: indeks = kolor*6 + siła (9, J, D, K, 10, A)
+// ============================================================
+const DD_R = [9, 11, 12, 13, 10, 1], DD_P = [0, 2, 3, 4, 10, 11];
+const ddIdx = c => c.s * 6 + DD_R.indexOf(c.r);
+const ddMask = cs => cs.reduce((m, c) => m | 1 << ddIdx(c), 0);
+const DD_SUIT = [0, 1, 2, 3].map(s => 0x3F << (s * 6));
+const DD_KQ = s => (1 << (s * 6 + 3)) | (1 << (s * 6 + 2));
+function ddSolver(bidder, musikPts, firstMeld) {
+  const memo = new Map();
+  let nodes = 0;
+  const remMax = (m0, m1, lead, melded) => {
+    let p = musikPts; for (let m = m0 | m1; m; m &= m - 1) p += DD_P[(31 - Math.clz32(m & -m)) % 6];
+    if (lead >= 0) p += DD_P[lead % 6];
+    const hb = bidder === 0 ? m0 : m1;
+    for (let s = 0; s < 4; s++) if ((hb & DD_KQ(s)) === DD_KQ(s) && !(melded >> (bidder * 4 + s) & 1)) p += MELD[s];
+    return p;
+  };
+  // tk: bity „gracz wziął już lewę” (potrzebne, gdy meldunek dopiero po wzięciu lewy)
+  function can(m0, m1, leader, lead, trump, melded, tk, need) {
+    if (need <= 0) return true;
+    if (!m0 && !m1 && lead < 0) return false;
+    if (need > remMax(m0, m1, lead, melded)) return false;
+    if (++nodes > 400000) return null;
+    const turn = lead < 0 ? leader : 1 - leader;
+    const k1 = m0 * 16777216 + m1, k2 = ((((leader * 32 + (lead + 1)) * 8 + (trump + 1)) * 256 + melded) * 4 + tk) * 1024 + Math.min(need, 1023);
+    let inner = memo.get(k1); if (!inner) { inner = new Map(); memo.set(k1, inner); }
+    const hit = inner.get(k2); if (hit !== undefined) return hit;
+    const hand = turn === 0 ? m0 : m1, isB = turn === bidder;
+    let opts = hand;
+    if (lead >= 0) {
+      const same = hand & DD_SUIT[(lead / 6) | 0];
+      if (same) { const hi = same & ~((1 << (lead + 1)) - 1); opts = hi || same; }
+      else if (trump >= 0 && (hand & DD_SUIT[trump])) opts = hand & DD_SUIT[trump];
+    }
+    let res = !isB;
+    for (let m = opts; m; m &= m - 1) {
+      const c = 31 - Math.clz32(m & -m);
+      let n0 = m0, n1 = m1; if (turn === 0) n0 &= ~(1 << c); else n1 &= ~(1 << c);
+      let v;
+      if (lead < 0) {
+        let tr = trump, md = melded, add = 0;
+        const s = (c / 6) | 0, r = c % 6;
+        if ((r === 2 || r === 3) && (hand & DD_KQ(s)) === DD_KQ(s) && !(md >> (turn * 4 + s) & 1) && (firstMeld !== false || (tk >> turn & 1))) {
+          tr = s; md |= 1 << (turn * 4 + s); if (isB) add = MELD[s];
+        }
+        v = can(n0, n1, leader, c, tr, md, tk, need - add);
+      } else {
+        const sameS = ((c / 6) | 0) === ((lead / 6) | 0);
+        const w = (sameS ? c > lead : ((c / 6) | 0) === trump) ? turn : leader;
+        const pts = DD_P[c % 6] + DD_P[lead % 6] + (!n0 && !n1 ? musikPts : 0);
+        v = can(n0, n1, w, -1, trump, melded, tk | (1 << w), need - (w === bidder ? pts : 0));
+      }
+      if (v === null) return null;
+      if (v === isB) { res = isB; break; }
+    }
+    inner.set(k2, res); return res;
+  }
+  return { can };
+}
+// czy w stanie S (2 graczy, pełna wiedza o wylosowanym świecie) grający ugra kontrakt
+function ddMakes(S, solver) {
+  const R = S.R, b = R.bidder;
+  const have = roundPoints({ ...R, musikTo: undefined }, b);
+  const need = R.contract - have;
+  const lead = R.trick.length ? ddIdx(R.trick[0].c) : -1;
+  const tk = (R.taken[0].length ? 1 : 0) | (R.taken[1].length ? 2 : 0);
+  return solver.can(ddMask(R.hands[0]), ddMask(R.hands[1]), R.leader, lead, R.trump === null ? -1 : R.trump,
+    R.melds.reduce((m, ms, q) => ms.reduce((mm, s) => mm | 1 << (q * 4 + s), m), 0), tk, need);
+}
+if (typeof module !== 'undefined') module.exports = { ddSolver, ddMakes, aiPlayMC, inferVoids, sampleWorld, playerView, aiBidFor, aiGiveFor, aiDeclareFor, aiPlayFor, aiBidOld, aiDeclareOld, mcPoints, newMatch, newRound, doBid, canBid, takeMusik, giveCard, declare, legalCards, playCard, isMeld, aiBid, aiGive, aiDeclare, aiPlay, handValue, maxBidFor, meldsIn, cardPts, MELD };
 
 </script>
 <script>
@@ -943,7 +1135,7 @@ const RULES_HTML = () => `<div class="rules">
   Starszeństwo w kolorze: A, 10, K, D, J, 9 (dziesiątka bije króla!). W talii jest 120 punktów.<br>
   💍 <b>Meldunek</b> = król i dama w jednym kolorze: ${SUIT_HTML(1)} 100, ${SUIT_HTML(2)} 80, ${SUIT_HTML(3)} 60, ${SUIT_HTML(0)} 40.
   Melduje się, <b>wychodząc</b> królem lub damą z pary – ${$('firstMeld').checked ? 'także w pierwszym wyjściu (opcja „💍 meldunek od 1. lewy” jest włączona)' : 'ale dopiero, gdy wziąłeś już jakąś lewę (opcja „💍 meldunek od 1. lewy” jest wyłączona)'}. Ten kolor staje się <b>atutem</b> (do następnego meldunku). Karta, którą można zameldować, ma znaczek 💍.<br>
-  🤖 <b>Komputer</b> przed licytacją rozgrywa w myślach ok. 160 możliwych rozkładów pozostałych kart (w tym musiku) i sprawdza, jak często ugrałby daną kwotę. Licytuje, jeśli szansa jest wystarczająca dla jego stylu (ostrożny ~65%, normalny ~50%, odważny ~35%), z odrobiną losu. Ryzykuje bardziej, gdy przegrywa albo jest na beczce. Po musiku wybiera kwotę, która mu się najbardziej opłaca.<br>
+  🤖 <b>Komputer</b> przed licytacją rozgrywa w myślach ok. 160 możliwych rozkładów pozostałych kart (w tym musiku) i sprawdza, jak często ugrałby daną kwotę. Licytuje, jeśli szansa jest wystarczająca dla jego stylu (ostrożny ~65%, normalny ~50%, odważny ~35%), z odrobiną losu. Ryzykuje bardziej, gdy przegrywa albo jest na beczce. Po musiku wybiera kwotę, która mu się najbardziej opłaca. <b>Przy każdym zagraniu</b> sprawdza w myślach każdą kartę, którą wolno mu dać, na ok. 40 możliwych rozkładach kart, których nie widzi (pamięta, kto nie miał koloru albo atutu). Na dwóch graczy każdy taki rozkład liczy dokładnie do końca rozdania.<br>
   🗣️ <b>Licytacja</b>: gracz po rozdającym musi powiedzieć 100. Potem przebija się co 10 albo pasuje. Powyżej 120 można licytować tylko mając meldunek.<br>
   🂠 <b>Musik</b>: ${M && M.n === 2 ? '<b>2 graczy</b>: po 10 kart i <b>dwa musiki po 2 karty</b>. Wygrywający licytację wybiera jeden musik w ciemno, bierze go i odkłada 2 karty. Drugi musik odpada – leży zakryty do końca rozdania. <b>Kto weźmie ostatnią lewę, dostaje te 4 karty</b> (2 odłożone + 2 z odrzuconego musiku) i dolicza ich punkty. Wybrany musik widzi przeciwnik tylko wtedy, gdy gra jest za więcej niż 100 – przy grze za 100 widzi go tylko grający.' : '<b>3 graczy</b>: po 7 kart, musik 3 karty. Wygrywający licytację bierze musik (wszyscy go widzą) i oddaje po 1 karcie każdemu przeciwnikowi.'}
   Potem mówi, <b>za ile gra</b> (może podbić).<br>
