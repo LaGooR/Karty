@@ -77,6 +77,7 @@
   <button class="btn" id="n3">2 przeciwników</button>
   <span style="opacity:.6">|</span>
   <button class="btn" id="newBtn">🔄 Nowa gra</button>
+  <button class="btn" id="netBtn" title="Gra przez internet z innymi ludźmi">🌐 Online</button>
   <button class="btn" id="histBtn" title="Historia rozdań: licytacja, musik, wszystkie lewy">📜 Historia</button>
   <button class="btn" id="rulesBtn">❔ Zasady</button>
   <label class="btn" style="display:inline-flex;gap:6px;align-items:center" title="Jak bardzo komputer ryzykuje w licytacji">🤖 <select id="style" style="font:inherit;font-weight:700;border-radius:6px"><option value="ostrozny">ostrożny</option><option value="normalny" selected>normalny</option><option value="odwazny">odważny</option></select></label>
@@ -93,6 +94,7 @@
 <div class="overlay" id="ov"><div class="box" id="ovBox"></div></div>
 <div id="toast"></div>
 
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 const SUITS = ['♠', '♥', '♦', '♣'], RED = [false, true, true, false];
 const RANKS = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'D', 'K'];
@@ -748,6 +750,9 @@ const table = $('table');
 const SUIT_HTML = s => `<span style="color:${RED[s] ? '#ff6b6b' : '#fff'}">${SUITS[s]}</span>`;
 const cName = c => `${RANKS[c.r]}${SUITS[c.s]}`;
 let M = null;                     // mecz (zapisywany)
+let ME = 0;                       // który gracz siedzi przy tym komputerze (online może być 1 lub 2)
+const nmOf = p => p === ME ? 'Ty' : M.names[p];
+const rel = p => (p - ME + M.n) % M.n;   // miejsce przy stole względem mnie: 0 = ja (dół)
 let busy = false;                 // trwa animacja / ruch komputera
 let showTrick = null;             // ostatnia lewa pokazywana na stole
 let picked = [];                  // zaznaczone karty (oddawanie / odkładanie)
@@ -757,7 +762,7 @@ const els = new Map();
 const bubbles = {};               // dymki nad graczami: p -> {text, cls, until}
 const delay = ms => new Promise(r => setTimeout(r, $('fast').checked ? ms * 0.45 : ms));
 
-function save() { try { localStorage.setItem('tysiacSave', JSON.stringify(M)); } catch (e) {} }
+function save() { if (NET.mode !== 'local') return; try { localStorage.setItem('tysiacSave', JSON.stringify(M)); } catch (e) {} }
 function toast(t, ms = 2200) { const e = $('toast'); e.innerHTML = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', ms); }
 function bubble(p, text, cls = '', ms = 1800) { bubbles[p] = { text, cls, until: performance.now() + ms }; render(); setTimeout(render, ms + 20); }
 
@@ -783,7 +788,7 @@ function startRound() {
 // ---------- komputer i przebieg gry ----------
 let stepping = false;
 async function step() {
-  if (!M || !M.R) return;
+  if (!M || !M.R || NET.mode === 'guest') return;           // u gościa grę prowadzi gospodarz
   if (stepping) { stepAgain = true; return; }
   stepping = true; stepAgain = false;
   const myGen = gen;
@@ -794,7 +799,7 @@ async function step() {
       const R = M.R;
       if (R.phase === 'end') { render(); showRoundEnd(); break; }
       const actor = R.phase === 'bid' || R.phase === 'play' ? R.turn : R.bidder;
-      if (actor === 0) break;                                  // kolej człowieka
+      if (isHumanSeat(actor)) break;                           // kolej człowieka (tu albo przez internet)
       busy = true; render();
       if (R.phase === 'bid') {
         await delay(900); if (stale()) break;
@@ -805,8 +810,8 @@ async function step() {
         await delay(700); if (stale()) break;
         if (M.n === 2) {
           const idx = Math.random() < 0.5 ? 0 : 1;                       // wybór w ciemno
-          musikOpen = { idx, up: R.curBid > 100 }; render();
-          toast(`${M.names[actor]} bierze ${idx === 0 ? 'lewy' : 'prawy'} musik` + (R.curBid > 100 ? ' – gra za więcej niż 100, więc go widzisz' : ' – gra za 100, więc go nie widzisz'), 2600);
+          musikOpen = { idx }; render();
+          toastAll(v => `${nameFor(actor, v)} bierze ${idx === 0 ? 'lewy' : 'prawy'} musik` + (R.curBid > 100 ? ' – gra za więcej niż 100, więc go widzisz' : ' – gra za 100, więc go nie widzisz'), 2600);
           await delay(R.curBid > 100 ? 2000 : 1100); if (stale()) break;
           takeMusik(M, idx); musikOpen = false; render();
         } else {
@@ -819,7 +824,7 @@ async function step() {
         const [id, to] = aiGiveFor(M); giveCard(M, id, to); render(); await delay(500); if (stale()) break;
       } else if (R.phase === 'declare') {
         const v = aiDeclareFor(M); declare(M, v);
-        bubble(actor, `gram za ${v}`, '', 2200); toast(`${M.names[actor]} gra za <b>${v}</b>`);
+        bubble(actor, `gram za ${v}`, '', 2200); toastAll(w => `${nameFor(actor, w)} gra za <b>${v}</b>`);
         await delay(1200); if (stale()) break;
       } else if (R.phase === 'play') {
         await delay(750); if (stale()) break;
@@ -837,13 +842,14 @@ async function doPlay(p, id) {
   const R = M.R, c = R.hands[p].find(x => x.id === id);
   const res = playCard(M, p, id);
   if (!res) return false;
-  if (res.meld !== null) { bubble(p, `💍 meldunek ${SUITS[res.meld]} ${MELD[res.meld]}`, 'meld', 2400); toast(`${M.names[p]} melduje ${SUIT_HTML(res.meld)} – <b>${MELD[res.meld]}</b> pkt, atut: ${SUIT_HTML(res.meld)}`); }
+  if (res.meld !== null) { bubble(p, `💍 meldunek ${SUITS[res.meld]} ${MELD[res.meld]}`, 'meld', 2400); toastAll(v => `${nameFor(p, v)} melduje ${SUIT_HTML(res.meld)} – <b>${MELD[res.meld]}</b> pkt, atut: ${SUIT_HTML(res.meld)}`); }
   if (res.trickWinner != null) {
-    showTrick = M.R.lastTrick || R.lastTrick;
+    const g0 = gen, lt = M.R.lastTrick || R.lastTrick;
+    showTrick = lt;
     busy = true; render();
-    await delay(1300);
-    showTrick = { ...showTrick, collect: true }; render();
-    await delay(450);
+    await delay(1300); if (gen !== g0) return true;         // w międzyczasie nowa gra
+    showTrick = { ...lt, collect: true }; render();
+    await delay(450); if (gen !== g0) return true;
     showTrick = null;
   }
   save(); render();
@@ -851,29 +857,48 @@ async function doPlay(p, id) {
 }
 
 // ---------- człowiek ----------
-async function humanPlay(id) {
-  const R = M.R; if (busy || stepping || R.phase !== 'play' || R.turn !== 0) return;
-  { const c = R.hands[0].find(x => x.id === id);
-    if (c && !R.trick.length && (c.r === 12 || c.r === 13) && !R.melds[0].includes(c.s) && R.hands[0].some(x => x.s === c.s && x.r === (c.r === 12 ? 13 : 12)) && !canMeldNow(R, 0))
-      toast(`Meldunek ${SUIT_HTML(c.s)} można zgłosić dopiero, gdy weźmiesz lewę – teraz to zwykłe zagranie`, 3500); }
-  if (!legalCards(R, 0).some(c => c.id === id)) { const c = R.hands[0].find(x => x.id === id); toast(whyNot(R, c)); return; }
+// p = miejsce gracza; przy grze przez internet gość wysyła ruch do gospodarza, a gospodarz wykonuje go za niego
+async function humanPlay(id, p = ME) {
+  const R = M.R;
+  if (p === ME) {
+    if (R.phase !== 'play' || R.turn !== ME || (NET.mode !== 'guest' && (busy || stepping)) || (NET.mode === 'guest' && NET.wait)) return;
+    const c = R.hands[ME].find(x => x.id === id);
+    if (c && !R.trick.length && (c.r === 12 || c.r === 13) && !R.melds[ME].includes(c.s) && R.hands[ME].some(x => x.s === c.s && x.r === (c.r === 12 ? 13 : 12)) && !canMeldNow(R, ME))
+      toast(`Meldunek ${SUIT_HTML(c.s)} można zgłosić dopiero, gdy weźmiesz lewę – teraz to zwykłe zagranie`, 3500);
+    if (!legalCards(R, ME).some(c => c.id === id)) { toast(whyNot(R, c)); return; }
+    if (NET.mode === 'guest') return netAct({ k: 'play', id });
+  } else if (busy || stepping || R.phase !== 'play' || R.turn !== p) return false;
   busy = true;
-  await doPlay(0, id);
+  await doPlay(p, id);
   busy = false; render(); step();
+  return true;
 }
 function whyNot(R, c) {
-  const led = R.trick[0].c.s, h = R.hands[0];
+  const led = R.trick[0].c.s, h = R.hands[ME];
   if (c.s !== led && h.some(x => x.s === led)) return `Musisz dołożyć do koloru ${SUIT_HTML(led)}`;
   if (c.s === led) return 'Musisz przebić, jeśli masz wyższą kartę w tym kolorze';
   if (R.trump !== null && c.s !== R.trump && h.some(x => x.s === R.trump)) return `Nie masz ${SUIT_HTML(led)} – musisz dać atut ${SUIT_HTML(R.trump)}`;
   return 'Musisz przebić atut, jeśli masz wyższy';
 }
-function humanBid(v) { if (busy || M.R.phase !== 'bid' || M.R.turn !== 0) return; if (doBid(M, 0, v)) { bubble(0, v ? String(v) : 'pas', v ? '' : 'pas'); save(); render(); step(); } }
-async function humanMusik(idx = 0) {
-  if (busy || M.R.phase !== 'musik' || M.R.bidder !== 0) return; busy = true;
-  if (M.n === 2) { musikOpen = { idx, up: true }; render(); await delay(1300); takeMusik(M, idx); }
-  else { revealMusik(); await delay(1200); takeMusik(M); }
+function humanBid(v, p = ME) {
+  if (M.R.phase !== 'bid' || M.R.turn !== p) return false;
+  if (p === ME && NET.mode === 'guest') return netAct({ k: 'bid', v });
+  if (busy) return false;
+  if (doBid(M, p, v)) { bubble(p, v ? String(v) : 'pas', v ? '' : 'pas'); save(); render(); step(); return true; }
+  return false;
+}
+async function humanMusik(idx = 0, p = ME) {
+  if (M.R.phase !== 'musik' || M.R.bidder !== p) return false;
+  if (p === ME && NET.mode === 'guest') return netAct({ k: 'musik', idx });
+  if (busy) return false;
+  busy = true;
+  if (M.n === 2) {
+    musikOpen = { idx }; render();
+    toastAll(v => v === p ? '' : `${nameFor(p, v)} bierze ${idx === 0 ? 'lewy' : 'prawy'} musik` + (M.R.curBid > 100 ? ' – gra za więcej niż 100, więc go widzisz' : ' – gra za 100, więc go nie widzisz'), 2600);
+    await delay(1300); takeMusik(M, idx);
+  } else { revealMusik(); await delay(1200); takeMusik(M); }
   musikOpen = false; busy = false; save(); render(); step();
+  return true;
 }
 function humanPick(id) {
   const R = M.R;
@@ -881,27 +906,48 @@ function humanPick(id) {
   else if (R.phase === 'discard') { picked = picked.includes(id) ? picked.filter(x => x !== id) : picked.length < 2 ? [...picked, id] : picked; }
   render();
 }
-function humanGive(to) { if (!picked.length) return; giveCard(M, picked[0], to); picked = []; if (M.R.phase === 'declare') declareV = M.R.curBid; save(); render(); step(); }
-function humanDiscard() { if (picked.length !== 2) return; for (const id of picked) giveCard(M, id, null); picked = []; declareV = M.R.curBid; save(); render(); step(); }
-function humanDeclare() { if (declare(M, declareV)) { bubble(0, `gram za ${declareV}`); save(); render(); step(); } }
+function humanGive(to, p = ME, id = picked[0]) {
+  if (id == null || M.R.phase !== 'give' || M.R.bidder !== p) return false;
+  if (p === ME) picked = [];
+  if (p === ME && NET.mode === 'guest') return netAct({ k: 'give', id, to });
+  if (!giveCard(M, id, to)) return false;
+  if (M.R.phase === 'declare' && p === ME) declareV = M.R.curBid;
+  save(); render(); step(); return true;
+}
+function humanDiscard(p = ME, ids = picked) {
+  if (ids.length !== 2 || M.R.phase !== 'discard' || M.R.bidder !== p) return false;
+  if (p === ME) picked = [];
+  if (p === ME && NET.mode === 'guest') return netAct({ k: 'disc', ids });
+  for (const id of ids) giveCard(M, id, null);
+  if (p === ME) declareV = M.R.curBid;
+  save(); render(); step(); return true;
+}
+function humanDeclare(p = ME, v = declareV) {
+  if (M.R.phase !== 'declare' || M.R.bidder !== p) return false;
+  if (p === ME && NET.mode === 'guest') return netAct({ k: 'decl', v });
+  if (declare(M, v)) { bubble(p, `gram za ${v}`); if (p !== ME) toastAll(w => `${nameFor(p, w)} gra za <b>${v}</b>`); save(); render(); step(); return true; }
+  return false;
+}
 
 // ---------- koniec rozdania / gry ----------
 function showRoundEnd() {
   const R = M.R, res = R.result, n = M.n;
-  const rows = [...Array(n).keys()].map(p => `<tr><td style="text-align:left">${M.names[p]}${p === R.bidder ? ` <span style="color:#ffe08a">(gra za ${R.contract})</span>` : ''}</td>
+  const rows = [...Array(n).keys()].map(p => `<tr><td style="text-align:left">${nmOf(p)}${p === R.bidder ? ` <span style="color:#ffe08a">(gra za ${R.contract})</span>` : ''}</td>
     <td>${res.pts[p]}${R.melds[p].length ? ` <small>(w tym meld. ${R.melds[p].map(s => SUITS[s]).join(' ')})</small>` : ''}</td>
     <td class="${res.gains[p] < 0 ? 'neg' : 'made'}">${res.gains[p] > 0 ? '+' : ''}${res.gains[p]}${p !== R.bidder && res.gains[p] === 0 && M.history.length > 1 && M.history[M.history.length - 2].scores[p] >= 800 ? ' 🛢' : ''}</td><td><b>${M.scores[p]}</b></td></tr>`).join('');
-  const head = res.made ? `${M.names[R.bidder]} ${R.bidder === 0 ? 'ugrałeś' : 'ugrał'} ${R.contract}! ✅` : `${M.names[R.bidder]} ${R.bidder === 0 ? 'nie ugrałeś' : 'nie ugrał'} ${R.contract} ❌`;
-  const mInfo = n === 2 && R.musikTo != null ? `<p>🂠 Ostatnią lewę wziął <b>${M.names[R.musikTo]}</b> – dostaje musik: ${[...R.discard, ...(R.deadMusik || [])].map(c => `<span class="mc ${RED[c.s] ? 'r' : 'b'}">${RANKS[c.r]}${SUITS[c.s]}</span>`).join('')} = <b>${cardPts([...R.discard, ...(R.deadMusik || [])])}</b> pkt</p>` : '';
+  const head = res.made ? `${nmOf(R.bidder)} ${R.bidder === ME ? 'ugrałeś' : 'ugrał'} ${R.contract}! ✅` : `${nmOf(R.bidder)} ${R.bidder === ME ? 'nie ugrałeś' : 'nie ugrał'} ${R.contract} ❌`;
+  const mInfo = n === 2 && R.musikTo != null ? `<p>🂠 Ostatnią lewę wziął <b>${nmOf(R.musikTo)}</b> – dostaje musik: ${[...R.discard, ...(R.deadMusik || [])].map(c => `<span class="mc ${RED[c.s] ? 'r' : 'b'}">${RANKS[c.r]}${SUITS[c.s]}</span>`).join('')} = <b>${cardPts([...R.discard, ...(R.deadMusik || [])])}</b> pkt</p>` : '';
   let html = `<h2>${head}</h2>${mInfo}<table class="res" style="margin:0 auto 14px"><tr><th></th><th>punkty w rozdaniu</th><th>zapis</th><th>razem</th></tr>${rows}</table>`;
   if (M.over) {
-    html += `<h2>${M.winner === 0 ? '🏆 Wygrałeś grę!' : `🏁 Grę wygrywa ${M.names[M.winner]}`}</h2><button class="btn main big" id="ovNext">🔄 Nowa gra</button>`;
-    try { const k = 'tysiacWins_' + n, w = JSON.parse(localStorage.getItem(k) || '[0,0]'); w[M.winner === 0 ? 0 : 1]++; localStorage.setItem(k, JSON.stringify(w)); html += `<p>Twoje wygrane: ${w[0]} · komputera: ${w[1]}</p>`; } catch (e) {}
+    html += `<h2>${M.winner === ME ? '🏆 Wygrałeś grę!' : `🏁 Grę wygrywa ${nmOf(M.winner)}`}</h2><button class="btn main big" id="ovNext">🔄 Nowa gra</button>`;
+    try { const k = 'tysiacWins_' + n, w = JSON.parse(localStorage.getItem(k) || '[0,0]'); w[M.winner === ME ? 0 : 1]++; localStorage.setItem(k, JSON.stringify(w)); html += `<p>Twoje wygrane: ${w[0]} · komputera: ${w[1]}</p>`; } catch (e) {}
     localStorage.removeItem('tysiacSave');
   } else html += `<button class="btn main big" id="ovNext">Następne rozdanie ▶</button>`;
   html += ` <button class="btn big" id="ovHist">📜 Historia tego rozdania</button>`;
+  if (NET.mode !== 'local') html += `<p style="opacity:.8;font-size:14px">Gra online – następne rozdanie zacznie się, gdy ktokolwiek kliknie „${M.over ? 'Nowa gra' : 'Następne rozdanie'}”.</p>`;
   $('ovBox').innerHTML = html; $('ov').style.display = 'flex';
-  $('ovNext').onclick = () => { $('ov').style.display = 'none'; if (M.over) newGame(); else startRound(); };
+  ovKind = 'end';
+  $('ovNext').onclick = () => { $('ov').style.display = 'none'; nextRound(); };
   $('ovHist').onclick = () => showHistory(M.history.length - 1, true);
 }
 
@@ -918,6 +964,7 @@ function cardEl(c, up, w) {
 }
 function seatPos(p, W, H) {
   const PW = W - ($('sheet').offsetWidth + 20);
+  p = rel(p);
   if (p === 0) return { x: PW / 2, y: H - CH * 0.55 };
   if (M.n === 2) return { x: PW / 2, y: 26 };
   return p === 1 ? { x: PW * 0.2, y: 26 } : { x: PW * 0.8, y: 26 };
@@ -932,12 +979,13 @@ function render() {
   const place = (c, up, w, x, y, z, rot = 0) => { const e = cardEl(c, up, w); e.style.left = x + 'px'; e.style.top = y + 'px'; e.style.zIndex = z; e.style.transform = rot ? `rotate(${rot}deg)` : ''; seen.add(c.id); return e; };
   const C = { x: PW / 2, y: H * 0.43 };
   // ręce przeciwników (zakryte)
-  for (let p = 1; p < n; p++) {
+  for (let p = 0; p < n; p++) {
+    if (p === ME) continue;
     const h = R.hands[p], s = seatPos(p, W, H), step = sw * 0.32, x0 = s.x - (sw + step * (h.length - 1)) / 2;
     h.forEach((c, k) => place(c, false, sw, x0 + k * step, s.y, 10 + k));
   }
   // moja ręka
-  const mine = R.hands[0], legal = R.phase === 'play' && R.turn === 0 && !busy ? legalCards(R, 0).map(c => c.id) : null;
+  const mine = R.hands[ME], legal = R.phase === 'play' && R.turn === ME && !busy && !(NET.mode === 'guest' && busyRemote) ? legalCards(R, ME).map(c => c.id) : null;
   const maxW = PW * 0.92, stepH = mine.length > 1 ? Math.min(CW * 0.72, (maxW - CW) / (mine.length - 1)) : 0;
   const hx0 = PW / 2 - (CW + stepH * (mine.length - 1)) / 2, hy = H - CH - 14;
   mine.forEach((c, k) => {
@@ -945,12 +993,12 @@ function render() {
     e.classList.add('mine');
     const choosing = R.phase === 'give' || R.phase === 'discard';
     if (legal) { e.classList.toggle('ok', legal.includes(c.id)); e.classList.toggle('no', !legal.includes(c.id)); e.onclick = () => humanPlay(c.id); }
-    else if (choosing && R.bidder === 0 && !busy) { e.classList.add('ok'); e.classList.remove('no'); e.onclick = () => humanPick(c.id); }
+    else if (choosing && R.bidder === ME && !busy) { e.classList.add('ok'); e.classList.remove('no'); e.onclick = () => humanPick(c.id); }
     else e.classList.remove('ok', 'no');
     e.classList.toggle('pick', picked.includes(c.id));
     // znaczek meldunku na K/D
     let badge = e.querySelector('.meld');
-    const can = legal && legal.includes(c.id) && isMeld(R, 0, c);
+    const can = legal && legal.includes(c.id) && isMeld(R, ME, c);
     if (can && !badge) { badge = document.createElement('div'); badge.className = 'meld'; badge.textContent = `💍 ${MELD[c.s]}`; e.appendChild(badge); }
     if (!can && badge) badge.remove();
   });
@@ -960,8 +1008,8 @@ function render() {
     // dwa musiki po 2 karty; po wyborze wybrany idzie do ręki, drugi leży zakryty z boku
     if (R.musik.length) R.musiki.forEach((pile, i) => pile.forEach((c, k) => {
       const chosen = musikOpen && musikOpen.idx === i;
-      const e = place(c, chosen && (musikOpen.up), mw, C.x + (i === 0 ? -1 : 1) * (mw * 1.1) - mw / 2 + (k - 0.5) * mw * (chosen ? 1.08 : 0.3), C.y - CH * 0.42 - (chosen ? 14 : 0), 50 + i * 3 + k);
-      if (R.phase === 'musik' && R.bidder === 0 && !busy) { e.style.cursor = 'pointer'; e.onclick = () => humanMusik(i); }
+      const e = place(c, chosen && (R.bidder === ME || R.curBid > 100), mw, C.x + (i === 0 ? -1 : 1) * (mw * 1.1) - mw / 2 + (k - 0.5) * mw * (chosen ? 1.08 : 0.3), C.y - CH * 0.42 - (chosen ? 14 : 0), 50 + i * 3 + k);
+      if (R.phase === 'musik' && R.bidder === ME && !busy) { e.style.cursor = 'pointer'; e.onclick = () => humanMusik(i); }
     }));
     else if (R.deadMusik) R.deadMusik.forEach((c, k) => place(c, false, sw * 0.9, 18 + k * sw * 0.3, H * 0.62, 40 + k));
   } else {
@@ -969,14 +1017,14 @@ function render() {
     mus.forEach((c, k) => place(c, musikOpen, mw, C.x - (mus.length * (mw + 8) - 8) / 2 + k * (mw + 8), C.y - CH * 0.42, 50 + k));
   }
   // odłożone (2 graczy) – zakryte przy grającym
-  R.discard.forEach((c, k) => { const s = seatPos(R.bidder, W, H); place(c, false, sw * 0.8, (R.bidder === 0 ? 20 : s.x + sw * 2.2) + k * 4, R.bidder === 0 ? H - sw * 1.2 - 20 : s.y, 5 + k); });
+  R.discard.forEach((c, k) => { const s = seatPos(R.bidder, W, H); place(c, false, sw * 0.8, (R.bidder === ME ? 20 : s.x + sw * 2.2) + k * 4, R.bidder === ME ? H - sw * 1.2 - 20 : s.y, 5 + k); });
   // lewa na stole
-  const off = p => n === 2 ? (p === 0 ? { x: 0, y: CH * 0.28 } : { x: 0, y: -CH * 0.28 }) : p === 0 ? { x: 0, y: CH * 0.3 } : p === 1 ? { x: -CW * 0.62, y: -CH * 0.12 } : { x: CW * 0.62, y: -CH * 0.12 };
+  const off = q => { const p = rel(q); return n === 2 ? (p === 0 ? { x: 0, y: CH * 0.28 } : { x: 0, y: -CH * 0.28 }) : p === 0 ? { x: 0, y: CH * 0.3 } : p === 1 ? { x: -CW * 0.62, y: -CH * 0.12 } : { x: CW * 0.62, y: -CH * 0.12 }; };
   const trickCards = showTrick ? showTrick.cards : R.trick;
   trickCards.forEach((t, k) => {
     let x = C.x - CW / 2 + off(t.p).x, y = C.y - CH / 2 + off(t.p).y;
-    if (showTrick && showTrick.collect) { const s = seatPos(showTrick.winner, W, H); x = s.x - CW / 2; y = showTrick.winner === 0 ? H + 20 : s.y - CH; }
-    const e = place(t.c, true, CW, x, y, 200 + k, t.p === 0 ? 0 : t.p === 1 ? -6 : 6);
+    if (showTrick && showTrick.collect) { const s = seatPos(showTrick.winner, W, H); x = s.x - CW / 2; y = showTrick.winner === ME ? H + 20 : s.y - CH; }
+    const e = place(t.c, true, CW, x, y, 200 + k, rel(t.p) === 0 ? 0 : rel(t.p) === 1 ? -6 : 6);
     if (showTrick && showTrick.collect) e.style.opacity = 0;
   });
   for (const [id, e] of els) if (!seen.has(id)) { e.remove(); els.delete(id); }
@@ -987,9 +1035,9 @@ function render() {
     d.className = 'seat' + ((R.phase === 'bid' || R.phase === 'play') && R.turn === p && R.phase !== 'end' ? ' turn' : '');
     const live = roundPoints(R, p), beczka = M.scores[p] >= 800 ? ' 🛢' : '';
     const role = R.phase !== 'bid' && p === R.bidder ? ` · gra za <b>${R.contract || R.curBid}</b>` : '';
-    d.innerHTML = `<div class="nm">${M.names[p]}${beczka}</div><div><span class="sc">${M.scores[p]}</span> pkt${role}</div>` +
+    d.innerHTML = `<div class="nm">${nmOf(p)}${beczka}</div><div><span class="sc">${M.scores[p]}</span> pkt${role}</div>` +
       (R.phase === 'play' || R.phase === 'end' ? `<div style="font-size:13px;opacity:.85">lewy: ${R.taken[p].length / n} · w rozdaniu: ${live}${R.melds[p].length ? ' (' + R.melds[p].map(x => SUITS[x]).join('') + ')' : ''}</div>` : '');
-    if (p === 0) { const hw = CW + stepH * Math.max(0, mine.length - 1), room = PW - (hx0 + hw);
+    if (p === ME) { const hw = CW + stepH * Math.max(0, mine.length - 1), room = PW - (hx0 + hw);
       // brak miejsca obok kart – Twoje dane są w ramce po lewej
       d.style.left = (hx0 + hw + 16) + 'px'; d.style.transform = 'none'; d.style.top = (hy + CH * 0.25) + 'px'; d.style.textAlign = 'left'; d.style.display = room < 190 || R.phase === 'bid' || R.phase === 'musik' || R.phase === 'declare' || R.phase === 'give' || R.phase === 'discard' ? 'none' : ''; }
     else { d.style.left = s.x + 'px'; d.style.top = s.y + sw * 1.4 + 6 + 'px'; }
@@ -997,27 +1045,28 @@ function render() {
     const b = bubbles[p];
     if (b && b.until > performance.now()) {
       const bb = document.createElement('div'); bb.className = 'bubble ' + b.cls; bb.textContent = b.text;
-      bb.style.left = s.x + 'px'; bb.style.top = (p === 0 ? C.y + CH * 0.85 : s.y + sw * 1.4 + (R.phase === 'play' ? 70 : 52)) + 'px';
+      bb.style.left = s.x + 'px'; bb.style.top = (p === ME ? C.y + CH * 0.85 : s.y + sw * 1.4 + (R.phase === 'play' ? 70 : 52)) + 'px';
       table.appendChild(bb);
     }
   }
   renderInfo(); renderSheet(); renderPanel(hy);
+  if (NET.mode === 'host') netSyncSoon();
   $('n2').classList.toggle('on', n === 2); $('n3').classList.toggle('on', n === 3);
 }
 function renderInfo() {
   const R = M.R;
   let t = '';
-  if (R.phase === 'bid') t = `<b>Licytacja</b> – najwyżej: <b>${R.curBid}</b> (${M.names[R.bidder]})`;
-  else t = `Gra: <b>${M.names[R.bidder]}</b> za <b>${R.contract || R.curBid}</b>`;
+  if (R.phase === 'bid') t = `<b>Licytacja</b> – najwyżej: <b>${R.curBid}</b> (${nmOf(R.bidder)})`;
+  else t = `Gra: <b>${nmOf(R.bidder)}</b> za <b>${R.contract || R.curBid}</b>`;
   t += `<br>Atut: ${R.trump === null ? '<span style="opacity:.7">brak (jeszcze nikt nie meldował)</span>' : `<span id="trump">${SUIT_HTML(R.trump)}</span> ${SUIT_NAME[R.trump]}`}`;
-  if (R.phase === 'play' || R.phase === 'end') t += `<br>Ty: <b>${M.scores[0]}</b> pkt · lewy: ${R.taken[0].length / M.n} · w rozdaniu: <b>${roundPoints(R, 0)}</b>${R.melds[0].length ? ' (' + R.melds[0].map(x => SUITS[x]).join('') + ')' : ''}`;
+  if (R.phase === 'play' || R.phase === 'end') t += `<br>Ty: <b>${M.scores[ME]}</b> pkt · lewy: ${R.taken[ME].length / M.n} · w rozdaniu: <b>${roundPoints(R, ME)}</b>${R.melds[ME].length ? ' (' + R.melds[ME].map(x => SUITS[x]).join('') + ')' : ''}`;
   if (M.n === 2 && R.deadMusik && R.phase !== 'end') t += `<br><span style="opacity:.85">🂠 Ostatnia lewa zabiera musik: 4 karty (2 odłożone + 2 nieznane)</span>`;
   if (R.phase === 'play') t += `<br>Lewa ${Math.min(R.tricks + 1, M.n === 3 ? 8 : 10)} z ${M.n === 3 ? 8 : 10}`;
   $('info').innerHTML = t;
 }
 function renderSheet() {
   const n = M.n;
-  const head = `<tr><th></th>${M.names.map(x => `<th>${x}</th>`).join('')}</tr>`;
+  const head = `<tr><th></th>${M.names.map((x, i) => `<th>${nmOf(i)}</th>`).join('')}</tr>`;
   const rows = M.history.map((h, i) => `<tr class="row" data-h="${i}" title="Pokaż historię rozdania ${i + 1}"><td class="k">${i + 1}.</td>${h.gains.map((g, p) => `<td class="${g < 0 ? 'neg' : p === h.bidder ? 'made' : ''}">${p === h.bidder ? (g < 0 ? '−' + h.contract : '✔' + h.contract) : g}</td>`).join('')}</tr>`).join('');
   $('sheet').innerHTML = `<h3>📋 Zapis (do 1000)</h3><table>${head}${rows}<tr class="tot"><td class="k">razem</td>${M.scores.map(s => `<td>${s}${s >= 800 ? '🛢' : ''}</td>`).join('')}</tr></table>`;
   $('sheet').scrollTop = 1e6;
@@ -1026,27 +1075,27 @@ function renderSheet() {
 function renderPanel(hy) {
   const R = M.R, P = $('panel');
   let html = '';
-  if (!busy && !stepping || (R.phase === 'bid' && R.turn === 0) || ((R.phase === 'give' || R.phase === 'discard' || R.phase === 'declare' || R.phase === 'musik') && R.bidder === 0)) {
-    if (R.phase === 'bid' && R.turn === 0) {
-      const max = maxBidFor(R.hands[0]), opts = [];
+  if (!busy && !stepping || (R.phase === 'bid' && R.turn === ME) || ((R.phase === 'give' || R.phase === 'discard' || R.phase === 'declare' || R.phase === 'musik') && R.bidder === ME)) {
+    if (R.phase === 'bid' && R.turn === ME) {
+      const max = maxBidFor(R.hands[ME]), opts = [];
       for (let v = R.curBid + 10; v <= max && opts.length < 6; v += 10) opts.push(v);
       html = `<span class="msg">Licytacja: ${R.curBid}. Twoja kolej:</span><button class="btn big" data-bid="0">Pas</button>` + opts.map(v => `<button class="btn big main" data-bid="${v}">${v}</button>`).join('') +
         (max < R.curBid + 70 && max <= 120 ? `<span class="msg" style="font-size:13px;opacity:.8">powyżej 120 tylko z meldunkiem (K+D w kolorze)</span>` : '') +
         (R.curBid + 70 <= max ? `<select id="bidSel">${(() => { let o = '<option value="">więcej…</option>'; for (let v = R.curBid + 70; v <= max; v += 10) o += `<option>${v}</option>`; return o; })()}</select>` : '');
-    } else if (R.phase === 'musik' && R.bidder === 0) {
+    } else if (R.phase === 'musik' && R.bidder === ME) {
       html = M.n === 2 ? `<span class="msg">Wygrałeś licytację (${R.curBid}). Wybierz musik (w ciemno)${R.curBid > 100 ? ' – przeciwnik go zobaczy' : ' – przeciwnik go nie zobaczy'}:</span><button class="btn big main" data-mus="0">◀ lewy musik</button><button class="btn big main" data-mus="1">prawy musik ▶</button>`
         : `<span class="msg">Wygrałeś licytację (${R.curBid}).</span><button class="btn big main" id="musikBtn">🂠 Odkryj musik</button>`;
-    } else if (R.phase === 'give' && R.bidder === 0) {
-      const left = [1, 2].filter(q => !R.give.includes(q));
+    } else if (R.phase === 'give' && R.bidder === ME) {
+      const left = [...Array(M.n).keys()].filter(q => q !== ME && !R.give.includes(q));
       html = `<span class="msg">${picked.length ? 'Komu dać tę kartę?' : 'Kliknij kartę, którą chcesz oddać przeciwnikowi'}</span>` +
-        left.map(q => `<button class="btn big main" data-give="${q}" ${picked.length ? '' : 'disabled'}>Daj → ${M.names[q]}</button>`).join('');
-    } else if (R.phase === 'discard' && R.bidder === 0) {
+        left.map(q => `<button class="btn big main" data-give="${q}" ${picked.length ? '' : 'disabled'}>Daj → ${nmOf(q)}</button>`).join('');
+    } else if (R.phase === 'discard' && R.bidder === ME) {
       html = `<span class="msg">Zaznacz 2 karty do odłożenia (ich punkty liczą się dla Ciebie): ${picked.length}/2</span><button class="btn big main" id="discBtn" ${picked.length === 2 ? '' : 'disabled'}>Odłóż</button>`;
-    } else if (R.phase === 'declare' && R.bidder === 0) {
-      const max = Math.max(R.curBid, maxBidFor(R.hands[0]));
+    } else if (R.phase === 'declare' && R.bidder === ME) {
+      const max = Math.max(R.curBid, maxBidFor(R.hands[ME]));
       if (!declareV) declareV = R.curBid;
       html = `<span class="msg">Za ile grasz?</span><button class="btn big" id="decMinus" ${declareV <= R.curBid ? 'disabled' : ''}>−10</button><span class="msg" style="font-size:22px;min-width:50px;text-align:center">${declareV}</span><button class="btn big" id="decPlus" ${declareV + 10 > max ? 'disabled' : ''}>+10</button><button class="btn big main" id="decBtn">Gram za ${declareV}</button>`;
-    } else if (R.phase === 'play' && R.turn === 0 && !busy) {
+    } else if (R.phase === 'play' && R.turn === ME && !busy) {
       html = `<span class="msg">${R.trick.length ? 'Twoja kolej – dołóż kartę' : R.tricks === 0 ? 'Wychodzisz – zagraj pierwszą kartę' : 'Wychodzisz'}</span>`;
     }
   }
@@ -1070,7 +1119,7 @@ const mc = (c, cls = '') => `<span class="mc ${RED[c.s] ? 'r' : 'b'} ${cls}">${R
 const mcs = (cs, cls) => cs.slice().sort((a, b) => a.s - b.s || STR[b.r] - STR[a.r]).map(c => mc(c, cls)).join('');
 // idx: numer z M.history albo 'cur' (bieżące rozdanie – bez cudzych kart)
 function showHistory(idx = 'cur', fromEnd = false) {
-  const cur = idx === 'cur', n = M.n, nm = p => M.names[p];
+  const cur = idx === 'cur', n = M.n, nm = nmOf;
   let h, D, title;
   if (cur) {
     const R = M.R; if (!R || !R.hist) return;
@@ -1090,10 +1139,10 @@ function showHistory(idx = 'cur', fromEnd = false) {
   html += `<h2 style="text-align:center">📜 ${title}</h2><div style="text-align:center">Rozdawał: <b>${nm(D.dealer)}</b> · ` +
     (bidDone ? `grał: <b>${nm(h.bidder)}</b> za <b>${h.contract}</b>${h.live ? '' : ` → ${h.made ? `<span class="made">ugrał ✔ (${h.pts[h.bidder]} pkt)</span>` : `<span class="neg">nie ugrał ✘ (${h.pts[h.bidder]} pkt)</span>`}`}` : 'trwa licytacja') + `</div>`;
   // karty na początku
-  html += `<h3>🂠 Karty na początku</h3><table>` + [...Array(n).keys()].map(p => `<tr><td style="width:110px"><b>${nm(p)}</b></td><td>${open || p === 0 ? mcs(D.hands[p]) : D.hands[p].map(() => '<span class="mc dn">?</span>').join('')}</td></tr>`).join('') +
+  html += `<h3>🂠 Karty na początku</h3><table>` + [...Array(n).keys()].map(p => `<tr><td style="width:110px"><b>${nm(p)}</b></td><td>${open || p === ME ? mcs(D.hands[p]) : D.hands[p].map(() => '<span class="mc dn">?</span>').join('')}</td></tr>`).join('') +
     (n === 2 && D.musik.length === 4 ? [0, 1].map(i => {
       const pile = D.musik.slice(i * 2, i * 2 + 2), chosen = D.musikChoice === i, taken = D.musikChoice !== undefined;
-      const see = open || (taken && chosen && (h.bidder === 0 || D.musikPublic));
+      const see = open || (taken && chosen && (h.bidder === ME || D.musikPublic));
       return `<tr><td><b>Musik ${i === 0 ? 'lewy' : 'prawy'}</b></td><td>${see ? mcs(pile) : pile.map(() => '<span class="mc dn">?</span>').join('')} ${taken ? (chosen ? `<small>← wziął ${nm(h.bidder)}${D.musikPublic ? '' : ' (przy grze za 100 widział go tylko grający)'}</small>` : `<small>← odpadł${open ? ' (nikt go nie widział)' : ', leży zakryty'}</small>`) : ''}</td></tr>`;
     }).join('') : `<tr><td><b>Musik</b></td><td>${musikTaken ? mcs(D.musik) : D.musik.map(() => '<span class="mc dn">?</span>').join('')}</td></tr>`) + `</table>`;
   // licytacja
@@ -1102,8 +1151,8 @@ function showHistory(idx = 'cur', fromEnd = false) {
     `${nm(+p)} – szansa na ugranie 110: <b>${Math.round(a.p110 * 100)}%</b>, zwykle zdobyłby ~${a.med} pkt, ryzykował przy szansie ≥ ${Math.round(a.T * 100)}% → gotów do <b>${a.max}</b>`).join('; ') + `</div>`;
   // oddane / odłożone
   if (musikTaken) {
-    if (n === 3 && D.gives.length) html += `<h3>🤲 ${nm(h.bidder)} ${h.bidder === 0 ? 'oddałeś' : 'oddał'}</h3><div>` + D.gives.map(g => `${nm(g.to)}: ${open || h.bidder === 0 || g.to === 0 ? mc(g.c) : '<span class="mc dn">?</span>'}`).join(' · ') + `</div>`;
-    if (n === 2 && D.discard.length) html += `<h3>📥 Odłożone przez: ${nm(h.bidder)} ${open || h.bidder === 0 ? `(${cardPts(D.discard)} pkt)` : ''} – trafiają do musiku dla zwycięzcy ostatniej lewy</h3><div>${open || h.bidder === 0 ? mcs(D.discard) : D.discard.map(() => '<span class="mc dn">?</span>').join('')}</div>`;
+    if (n === 3 && D.gives.length) html += `<h3>🤲 ${nm(h.bidder)} ${h.bidder === ME ? 'oddałeś' : 'oddał'}</h3><div>` + D.gives.map(g => `${nm(g.to)}: ${open || h.bidder === ME || g.to === ME ? mc(g.c) : '<span class="mc dn">?</span>'}`).join(' · ') + `</div>`;
+    if (n === 2 && D.discard.length) html += `<h3>📥 Odłożone przez: ${nm(h.bidder)} ${open || h.bidder === ME ? `(${cardPts(D.discard)} pkt)` : ''} – trafiają do musiku dla zwycięzcy ostatniej lewy</h3><div>${open || h.bidder === ME ? mcs(D.discard) : D.discard.map(() => '<span class="mc dn">?</span>').join('')}</div>`;
     if (!h.live || ['play', 'end'].includes(h.phase)) html += `<div style="margin-top:6px">${nm(h.bidder)} gra za <b>${h.contract}</b>${h.contract > D.bid ? ` <small>(wylicytowane ${D.bid}, podbite po musiku)</small>` : ''}</div>`;
   }
   // lewy
@@ -1147,8 +1196,9 @@ const RULES_HTML = () => `<div class="rules">
 // ---------- przyciski ----------
 $('n2').onclick = () => confirmNew(2);
 $('n3').onclick = () => confirmNew(3);
-$('newBtn').onclick = () => confirmNew(M ? M.n : 3);
+$('newBtn').onclick = () => NET.mode === 'local' ? confirmNew(M ? M.n : 3) : netNewMatchAsk();
 function confirmNew(n) {
+  if (NET.mode !== 'local') { toast('Teraz grasz online – najpierw wyjdź z gry online (🌐)'); return; }
   if (M && !M.over && M.history.length) {
     $('ovBox').innerHTML = `<h2>Zacząć nową grę?</h2><p>Obecna gra (${M.history.length} rozdań) zostanie przerwana.</p><button class="btn main big" id="yes">Tak, nowa gra</button> <button class="btn big" id="no">Graj dalej</button>`;
     $('ov').style.display = 'flex'; $('yes').onclick = () => newGame(n); $('no').onclick = () => $('ov').style.display = 'none';
@@ -1173,6 +1223,254 @@ addEventListener('resize', render);
 if (location.protocol === 'file:') $('solLink').href = 'pasjans.html';     // na komputerze plik nazywa się pasjans.html
 new ResizeObserver(() => { table.style.top = $('top').offsetHeight + 'px'; render(); }).observe($('top'));
 
+// ============================================================
+// GRA PRZEZ INTERNET (PeerJS): gospodarz prowadzi grę i komputerowych graczy,
+// goście dostają TYLKO swój widok stołu (cudze karty są zakryte już po stronie gospodarza)
+// ============================================================
+const NET_PREFIX = 'tysiac-lagoor-v1-';
+const NET = { mode: 'local', peer: null, seats: [], code: '', hostConn: null, n: 3, started: false, wait: false };
+let ovKind = '';
+const isHumanSeat = p => NET.mode === 'local' ? p === 0 : !!(NET.seats[p] && NET.seats[p].kind !== 'ai');
+const nameFor = (p, viewer) => p === viewer ? 'Ty' : M.names[p];
+// komunikat dla wszystkich – każdy widzi go ze swojej perspektywy („Ty” zamiast swojego imienia)
+function toastAll(fn, ms) {
+  const mine = fn(ME); if (mine) toast(mine, ms);
+  if (NET.mode === 'host') NET.seats.forEach((st, q) => { if (st.kind === 'remote' && st.conn && st.conn.open) { const t = fn(q); if (t) st.conn.send({ t: 'toast', html: t, ms }); } });
+}
+function netCode() { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return Array.from({ length: 5 }, () => A[Math.floor(Math.random() * A.length)]).join(''); }
+function netNick() { const n = (($('netNick') && $('netNick').value) || '').trim() || 'Gracz'; try { localStorage.setItem('tysiacNick', n); } catch (e) {} return n.slice(0, 14); }
+// --- widok dla gracza `seat`: zakryte cudze karty, zakryty musik, gdy nie wolno go widzieć
+function sanitizeFor(seat) {
+  const n = M.n, src = M.R, R = JSON.parse(JSON.stringify(src));
+  const hid = (k, i) => ({ s: -1, r: 9, id: 1000 + k * 40 + i, hidden: true });
+  if (R.phase !== 'end') {
+    R.hands = R.hands.map((h, q) => q === seat ? h : h.map((c, i) => hid(q, i)));
+    const musikSeen = n === 3 ? musikOpen === true : false;
+    if (!musikSeen) R.musik = R.musik.map((c, i) => hid(5, i));
+    if (R.musiki) {
+      const pub = R.bidder === seat || R.curBid > 100;
+      R.musiki = R.musiki.map((pile, i) => (musikOpen && musikOpen.idx === i && pub) ? pile : pile.map((c, k) => hid(6 + i, k)));
+      if (musikOpen && pub) { const ch = src.musiki[musikOpen.idx].map(c => c.id); R.musik = src.musik.map((c, i) => ch.includes(c.id) ? c : hid(5, i)); }
+    }
+    if (R.bidder !== seat) R.discard = R.discard.map((c, i) => hid(8, i));
+    if (R.deadMusik) R.deadMusik = R.deadMusik.map((c, i) => hid(9, i));
+    if (R.musikShown && n === 2 && !(R.musikPublic || R.bidder === seat)) R.musikShown = R.musikShown.map((c, i) => hid(10, i));
+    delete R.aiMax; delete R.aiInfo;
+    if (R.hist) {
+      R.hist.hands = R.hist.hands.map((h, q) => q === seat ? h : h.map((c, i) => hid(11 + q, i)));
+      const taken = !['bid', 'musik'].includes(R.phase);
+      if (n === 3) { if (!taken) R.hist.musik = R.hist.musik.map((c, i) => hid(15, i)); }
+      else R.hist.musik = R.hist.musik.map((c, i) => {
+        const pile = Math.floor(i / 2), ok = taken && pile === R.hist.musikChoice && (R.bidder === seat || R.hist.musikPublic);
+        return ok ? c : hid(15, i);
+      });
+      R.hist.gives = R.hist.gives.map(g => R.bidder === seat || g.to === seat ? g : { c: hid(16, 0), to: g.to });
+    }
+  }
+  return R;
+}
+let syncT = 0;
+function netSyncSoon() { if (syncT) return; syncT = setTimeout(() => { syncT = 0; netSync(); }, 40); }
+function netSync() {
+  if (NET.mode !== 'host' || !M || !NET.started) return;
+  const now = performance.now(), b = {};
+  for (const p in bubbles) if (bubbles[p].until > now) b[p] = [bubbles[p].text, bubbles[p].cls, bubbles[p].until - now];
+  NET.seats.forEach((st, q) => {
+    if (st.kind !== 'remote' || !st.conn || !st.conn.open) return;
+    if (st.histSent !== M.history.length) { st.conn.send({ t: 'hist', h: M.history }); st.histSent = M.history.length; }
+    st.conn.send({ t: 'st', seat: q, n: M.n, names: M.names, scores: M.scores, dealer: M.dealer, over: M.over, winner: M.winner, R: sanitizeFor(q),
+      ui: { b, st: showTrick, mo: musikOpen && M.n === 3 ? true : (musikOpen ? { idx: musikOpen.idx } : false), busy: busy || stepping } });
+  });
+}
+function netBroadcast(msg) { NET.seats.forEach(st => { if (st.kind === 'remote' && st.conn && st.conn.open) st.conn.send(msg); }); }
+// --- następne rozdanie / nowa gra (każdy gracz może kliknąć)
+function nextRound() {
+  if (NET.mode === 'guest') { netAct({ k: 'next' }); return; }
+  if (M.over) { if (NET.mode === 'host') netStartMatch(); else newGame(); }
+  else startRound();
+  if (NET.mode === 'host') netBroadcast({ t: 'closeOv' });
+}
+// --- gość: ruch idzie do gospodarza
+function netAct(a) { if (NET.hostConn && NET.hostConn.open) { NET.wait = true; NET.hostConn.send({ t: 'act', a }); setTimeout(() => NET.wait = false, 1500); } return true; }
+// --- gospodarz: ruch gościa (jeśli trwa animacja – ponawiamy przez chwilę)
+async function netHostAction(q, a, tries = 0) {
+  let ok;
+  if (a.k === 'next') { if (M.R.phase === 'end') { $('ov').style.display = 'none'; nextRound(); } return; }
+  if (busy || stepping) ok = null;
+  else if (a.k === 'bid') ok = humanBid(+a.v, q);
+  else if (a.k === 'musik') ok = await humanMusik(+a.idx, q);
+  else if (a.k === 'give') ok = humanGive(+a.to, q, +a.id);
+  else if (a.k === 'disc') ok = humanDiscard(q, a.ids.map(Number));
+  else if (a.k === 'decl') ok = humanDeclare(q, +a.v);
+  else if (a.k === 'play') ok = await humanPlay(+a.id, q);
+  if (ok === null && tries < 40) setTimeout(() => netHostAction(q, a, tries + 1), 150);
+  else netSync();
+}
+// ---------- okno „Online” ----------
+function netDialog() {
+  if (NET.mode !== 'local') { netLobbyView(); return; }
+  let nick = ''; try { nick = localStorage.getItem('tysiacNick') || ''; } catch (e) {}
+  ovKind = 'net';
+  $('ovBox').innerHTML = `<h2>🌐 Tysiąc przez internet</h2>
+    <p style="max-width:520px">Grajcie na swoich komputerach lub telefonach. Jedna osoba zakłada stół i podaje kod, reszta dołącza. Wolne miejsca zajmuje komputer.</p>
+    <p><b>Twoje imię:</b> <input id="netNick" maxlength="14" value="${nick.replace(/"/g, '')}" placeholder="np. Kamil" style="font:inherit;padding:6px 8px;border-radius:8px;width:170px"></p>
+    <div style="display:flex;gap:18px;justify-content:center;flex-wrap:wrap;margin:10px 0">
+      <div style="background:rgba(0,0,0,.2);border-radius:14px;padding:12px 16px"><b>Załóż stół</b><br><br>
+        <button class="btn main big" id="netH2">2 graczy</button> <button class="btn main big" id="netH3">3 graczy</button>
+        <div style="font-size:13px;opacity:.8;margin-top:6px">2 graczy: Ty kontra drugi człowiek<br>3 graczy: 2 ludzi + komputer (albo 3 ludzi)</div></div>
+      <div style="background:rgba(0,0,0,.2);border-radius:14px;padding:12px 16px"><b>Dołącz do stołu</b><br><br>
+        <input id="netCodeIn" maxlength="5" placeholder="KOD" style="font:inherit;font-weight:800;letter-spacing:3px;text-transform:uppercase;padding:6px 8px;border-radius:8px;width:110px">
+        <button class="btn main big" id="netJoin">Dołącz</button></div>
+    </div>
+    <div id="netMsg" style="min-height:22px;color:#ffe08a"></div>
+    <button class="btn big" id="netClose">Zamknij</button>`;
+  $('ov').style.display = 'flex';
+  $('netH2').onclick = () => netHost(2); $('netH3').onclick = () => netHost(3);
+  $('netJoin').onclick = () => netJoin(($('netCodeIn').value || '').trim().toUpperCase());
+  $('netCodeIn').onkeydown = e => { if (e.key === 'Enter') $('netJoin').click(); };
+  $('netClose').onclick = () => { $('ov').style.display = 'none'; ovKind = ''; };
+}
+function netPeerOk() { if (typeof Peer === 'undefined') { $('netMsg').textContent = 'Nie udało się załadować modułu online – sprawdź internet i odśwież stronę.'; return false; } return true; }
+function netLobbyView() {
+  ovKind = 'net';
+  const host = NET.mode === 'host', seats = NET.seats.length ? NET.seats : [];
+  const list = seats.map((st, i) => `<div style="padding:4px 0">${i + 1}. <b>${st.name}</b>${st.kind === 'ai' ? ' 🤖 <small>(komputer – wolne miejsce)</small>' : ''}${i === 0 ? ' 👑' : ''}${(host ? i === 0 : i === NET.mySeat) ? ' <small>(Ty)</small>' : ''}</div>`).join('');
+  const humans = seats.filter(s => s.kind !== 'ai').length;
+  $('ovBox').innerHTML = `<h2>🌐 Stół online</h2>
+    <p>Kod stołu: <b style="font-size:34px;letter-spacing:6px;background:#fffdf7;color:#1b1d24;border-radius:10px;padding:2px 12px">${NET.code}</b></p>
+    <p style="font-size:14px;opacity:.85">Podaj ten kod znajomym – wpisują go w 🌐 Online → „Dołącz”.</p>
+    <div style="text-align:left;display:inline-block;min-width:260px;background:rgba(0,0,0,.2);border-radius:12px;padding:8px 14px">${list}</div>
+    <p id="netMsg" style="color:#ffe08a;min-height:22px">${host ? (NET.started ? 'Gra trwa.' : humans < 2 ? 'Czekam, aż ktoś dołączy…' : 'Możecie zaczynać!') : (NET.started ? 'Gra trwa.' : 'Czekaj, aż gospodarz rozpocznie grę…')}</p>
+    ${host && !NET.started ? `<button class="btn main big" id="netStart" ${humans < 2 ? 'disabled' : ''}>▶ Zaczynamy</button> ` : ''}
+    ${NET.started ? `<button class="btn main big" id="netBack">Wróć do gry</button> ` : ''}
+    <button class="btn big" id="netLeave">${host ? 'Zamknij stół' : 'Wyjdź'}</button>`;
+  $('ov').style.display = 'flex';
+  if ($('netStart')) $('netStart').onclick = () => netStartMatch();
+  if ($('netBack')) $('netBack').onclick = () => { $('ov').style.display = 'none'; ovKind = ''; };
+  $('netLeave').onclick = () => netLeave();
+}
+function netLobbySend() { netBroadcast({ t: 'lobby', seats: NET.seats.map(s => ({ name: s.name, kind: s.kind === 'ai' ? 'ai' : 'human' })), code: NET.code, started: NET.started }); }
+// ---------- gospodarz ----------
+function netHost(n) {
+  if (!netPeerOk()) return;
+  const nick = netNick();
+  NET.mode = 'host'; NET.n = n; NET.code = netCode(); NET.started = false; NET.mySeat = 0;
+  NET.seats = [{ name: nick, kind: 'local' }]; for (let i = 1; i < n; i++) NET.seats.push({ name: n === 3 && i === 2 ? 'Komputer' : 'Komputer', kind: 'ai' });
+  $('netMsg').textContent = 'Zakładam stół…';
+  const peer = new Peer(NET_PREFIX + NET.code); NET.peer = peer;
+  peer.on('open', () => { netLobbyView(); netUI(); });
+  peer.on('error', e => { if (e.type === 'unavailable-id') { peer.destroy(); netHost(n); } else if ($('netMsg')) $('netMsg').textContent = 'Błąd połączenia: ' + e.type; });
+  peer.on('connection', conn => {
+    conn.on('data', d => netHostData(conn, d));
+    conn.on('close', () => netHostClose(conn));
+  });
+}
+function netHostData(conn, d) {
+  if (d.t === 'hello') {
+    const free = NET.seats.findIndex((s, i) => i > 0 && s.kind === 'ai' && !s.left);
+    if (NET.started && !NET.seats.some(s => s.kind === 'ai')) return conn.send({ t: 'reject', why: 'Stół jest pełny.' });
+    if (free < 0) return conn.send({ t: 'reject', why: 'Stół jest pełny.' });
+    NET.seats[free] = { name: String(d.name || 'Gracz').slice(0, 14), kind: 'remote', conn };
+    if (NET.started && M) { M.names[free] = NET.seats[free].name; toastAll(v => `${nameFor(free, v)} dołącza do gry`); }
+    conn.send({ t: 'welcome', seat: free, code: NET.code });
+    netLobbySend(); if (ovKind === 'net') netLobbyView();
+    if (NET.started) { conn.send({ t: 'start', seat: free }); NET.seats[free].histSent = -1; netSync(); step(); }
+    return;
+  }
+  const q = NET.seats.findIndex(s => s.conn === conn); if (q < 0) return;
+  if (d.t === 'act' && NET.started) netHostAction(q, d.a);
+}
+function netHostClose(conn) {
+  const q = NET.seats.findIndex(s => s.conn === conn); if (q < 0) return;
+  const name = NET.seats[q].name;
+  NET.seats[q] = { name: 'Komputer', kind: 'ai' };
+  if (M && NET.started) { M.names[q] = 'Komputer'; toastAll(v => `${name} rozłączył się – jego miejsce zajmuje komputer`, 4000); step(); }
+  netLobbySend(); if (ovKind === 'net') netLobbyView();
+}
+function netStartMatch() {
+  NET.started = true;
+  const n = NET.n;
+  ME = 0;
+  M = newMatch(n, NET.seats.map(s => s.name)); M.online = true;
+  for (const e of els.values()) e.remove(); els.clear();
+  showTrick = null; picked = []; busy = false; $('ov').style.display = 'none'; ovKind = '';
+  NET.seats.forEach((st, q) => { if (st.kind === 'remote') { st.histSent = -1; st.conn.send({ t: 'start', seat: q }); } });
+  netLobbySend(); netUI();
+  startRound();
+}
+function netNewMatchAsk() {
+  if (NET.mode === 'guest') { toast('Nową grę zaczyna gospodarz stołu'); return; }
+  $('ovBox').innerHTML = `<h2>Nowa gra online?</h2><p>Wynik zaczyna się od zera, gracze zostają przy stole.</p><button class="btn main big" id="yes">Tak</button> <button class="btn big" id="no">Nie</button>`;
+  $('ov').style.display = 'flex'; $('yes').onclick = () => { netStartMatch(); netBroadcast({ t: 'closeOv' }); }; $('no').onclick = () => $('ov').style.display = 'none';
+}
+// ---------- gość ----------
+function netJoin(code) {
+  if (!netPeerOk()) return;
+  if (!/^[A-Z0-9]{5}$/.test(code)) { $('netMsg').textContent = 'Wpisz 5-znakowy kod stołu.'; return; }
+  const nick = netNick();
+  $('netMsg').textContent = 'Łączę…';
+  const peer = new Peer(); NET.peer = peer;
+  peer.on('open', () => {
+    const conn = peer.connect(NET_PREFIX + code, { reliable: true });
+    NET.hostConn = conn;
+    const to = setTimeout(() => { if (NET.mode !== 'guest' && $('netMsg')) $('netMsg').textContent = 'Nie ma stołu o takim kodzie (albo gospodarz jest offline).'; }, 9000);
+    conn.on('open', () => conn.send({ t: 'hello', name: nick }));
+    conn.on('data', d => { clearTimeout(to); netGuestData(d); });
+    conn.on('close', () => netHostGone());
+  });
+  peer.on('error', e => { if ($('netMsg')) $('netMsg').textContent = e.type === 'peer-unavailable' ? 'Nie ma stołu o takim kodzie.' : 'Błąd połączenia: ' + e.type; });
+}
+let guestHist = [];
+function netGuestData(d) {
+  if (d.t === 'reject') { $('netMsg').textContent = d.why; NET.peer.destroy(); NET.peer = null; return; }
+  if (d.t === 'welcome') { gen++; NET.mode = 'guest'; NET.mySeat = d.seat; NET.code = d.code; netUI(); return; }
+  if (d.t === 'lobby') { NET.seats = d.seats; NET.code = d.code; NET.started = d.started; if ((ovKind === 'net' && $('ov').style.display === 'flex') || !d.started) netLobbyView(); return; }
+  if (d.t === 'start') { gen++; NET.started = true; ME = d.seat; NET.mySeat = d.seat; for (const e of els.values()) e.remove(); els.clear(); $('ov').style.display = 'none'; ovKind = ''; guestHist = []; return; }
+  if (d.t === 'hist') { guestHist = d.h; if (M) { M.history = guestHist; renderSheet(); } return; }
+  if (d.t === 'toast') { toast(d.html, d.ms); return; }
+  if (d.t === 'closeOv') { if (ovKind === 'end') { $('ov').style.display = 'none'; ovKind = ''; } return; }
+  if (d.t === 'st') {
+    const prevPhase = M && M.R ? M.R.phase : null, prevRound = M ? M.history.length : -1;
+    ME = d.seat;
+    M = { n: d.n, names: d.names, scores: d.scores, dealer: d.dealer, over: d.over, winner: d.winner, history: guestHist, R: d.R, online: true };
+    showTrick = d.ui.st; musikOpen = d.ui.mo; busyRemote = d.ui.busy;
+    const now = performance.now();
+    for (const p in bubbles) delete bubbles[p];
+    for (const p in d.ui.b) bubbles[p] = { text: d.ui.b[p][0], cls: d.ui.b[p][1], until: now + d.ui.b[p][2] };
+    NET.wait = false;
+    if (M.R.phase === 'declare' && M.R.bidder === ME && (!declareV || declareV < M.R.curBid)) declareV = M.R.curBid;
+    render();
+    if (M.R.phase === 'end' && prevPhase !== 'end') showRoundEnd();
+    if (M.R.phase !== 'end' && ovKind === 'end') { $('ov').style.display = 'none'; ovKind = ''; }
+  }
+}
+let busyRemote = false;
+function netHostGone() {
+  if (NET.mode !== 'guest') return;
+  ovKind = 'net';
+  $('ovBox').innerHTML = `<h2>🔌 Rozłączono</h2><p>Gospodarz stołu wyszedł albo stracił połączenie.</p><button class="btn main big" id="netOk">Graj sam z komputerem</button>`;
+  $('ov').style.display = 'flex';
+  $('netOk').onclick = () => netLeave();
+}
+function netLeave() {
+  try { if (NET.peer) NET.peer.destroy(); } catch (e) {}
+  const wasOnline = NET.mode !== 'local';
+  Object.assign(NET, { mode: 'local', peer: null, seats: [], code: '', hostConn: null, started: false, wait: false });
+  ME = 0; $('ov').style.display = 'none'; ovKind = '';
+  netUI();
+  if (wasOnline) { gen++; let n = 3; try { n = +localStorage.getItem('tysiacN') || 3; } catch (e) {} newGame(n); }
+}
+// pasek: w grze online wyłączamy wybór liczby przeciwników i ustawienia komputera dla gości
+function netUI() {
+  const on = NET.mode !== 'local';
+  $('netBtn').textContent = on ? `🌐 ${NET.code}` : '🌐 Online';
+  $('netBtn').classList.toggle('on', on);
+  $('n2').style.display = $('n3').style.display = on ? 'none' : '';
+  $('newBtn').style.display = NET.mode === 'guest' ? 'none' : '';
+  $('style').disabled = $('firstMeld').disabled = NET.mode === 'guest';
+}
+$('netBtn').onclick = netDialog;
+
 // start: wczytaj zapisaną grę albo zacznij nową
 (() => {
   let saved = null; try { saved = JSON.parse(localStorage.getItem('tysiacSave') || 'null'); } catch (e) {}
@@ -1187,7 +1485,7 @@ new ResizeObserver(() => { table.style.top = $('top').offsetHeight + 'px'; rende
     if (!localStorage.getItem('tysiacSeenRules')) { localStorage.setItem('tysiacSeenRules', '1'); $('rulesBtn').click(); }
   }
 })();
-window.__t = { showHistory, get M() { return M; }, humanBid, humanPlay, humanMusik, humanPick, humanGive, humanDiscard, humanDeclare, newGame, get busy() { return busy || stepping; } };
+window.__t = { netLeave, NET, netHost, netJoin, netStartMatch, get ME() { return ME; }, showHistory, get M() { return M; }, humanBid, humanPlay, humanMusik, humanPick, humanGive, humanDiscard, humanDeclare, newGame, get busy() { return busy || stepping; } };
 </script>
 </body>
 </html>
