@@ -105,6 +105,9 @@
 //  n e s w  taśmy (góra, prawo, dół, lewo) – po każdym ruchu przesuwają o 1 pole wszystko, co na nich stoi
 //  W  woda – skrzynia robi z niej most; gdy z mostu zejdziesz, tonie (znów woda)
 //  L  lampa w ścianie – jeśli na mapie jest lampa, poziom jest ciemny (widzisz tylko blisko siebie i przy lampach)
+//  A D E  pudełka-światy: niebieskie pudełko z pokojem w środku (opis pokoju pod mapą po linii „=A”).
+//         Pchasz je jak skrzynię; gdy nie da się go pchnąć, wchodzisz (albo wpychana skrzynia wchodzi) do środka
+//         przez otwór w ścianie pokoju po tej stronie. Wyjście otworem stawia Cię obok pudełka.
 // Wygrana: każde pole X zajęte przez gracza / klona / to, co gracz ma przy sobie; gracz (i klon) na wyjściu.
 // Ścieżka rozwiązania: U R D L – ruchy, u r d l – podnieś klocek z tej strony, G – odłóż klocek
 // ============================================================
@@ -115,11 +118,25 @@ const SWITCH = { a: 'R', b: 'G', c: 'Y' };
 const TOGBIT = { R: 1, G: 2, Y: 4 };
 const CONV = { n: 0, e: 1, s: 2, w: 3 };
 const TIMER_LEN = 5;
+const WBOX = ['A', 'D', 'E', 'U', 'V', 'Z'];
 function parseLevel(txt) {
-  const rows = txt.replace(/^\n+|\n+$/g, '').split('\n');
+  let rows = txt.replace(/^\n+|\n+$/g, '').split('\n');
+  // pokoje w pudełkach: pod mapą sekcje „=A”, „=D”… – doklejamy je pod spodem (oddzielone rzędem ścian)
+  let rooms = null;
+  if (rows.some(r => /^=[ADEUVZ]\s*$/.test(r))) {
+    const parts = [{ letter: null, rows: [] }];
+    for (const r of rows) { const m = r.match(/^=([ADEUVZ])\s*$/); if (m) parts.push({ letter: m[1], rows: [] }); else parts[parts.length - 1].rows.push(r); }
+    for (const p of parts) while (p.rows.length && !p.rows[p.rows.length - 1].trim()) p.rows.pop();
+    rows = []; rooms = [];
+    for (const p of parts) {
+      if (rows.length) rows.push('');
+      rooms.push({ letter: p.letter, x0: 0, y0: rows.length, w: Math.max(...p.rows.map(r => r.length)), h: p.rows.length });
+      rows.push(...p.rows);
+    }
+  }
   const H = rows.length, W = Math.max(...rows.map(r => r.length));
   const tile = [], boxes = [], heavy = [], holes = [], exits = [], jelly = [], carry = [], tele = {};
-  let player = -1, clone = -1, mirror = false; const jn = [], jf = [];
+  let player = -1, clone = -1, mirror = false; const jn = [], jf = [], wboxAt = {};
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     let ch = rows[y][x] || '#'; const i = y * W + x;
     if (ch === '*') { boxes.push(i); ch = 'r'; }
@@ -137,6 +154,7 @@ function parseLevel(txt) {
     if (ch === 'O') holes.push(i);
     if (ch === '1' || ch === '2' || ch === '3') (tele[ch] = tele[ch] || []).push(i);
     if (ch === ' ') ch = '#';
+    if (rooms && WBOX.includes(ch)) { (wboxAt[ch] = i); ch = '.'; }
     tile.push(ch);
   }
   const partner = {};
@@ -145,7 +163,22 @@ function parseLevel(txt) {
   L.magnets = []; L.mplates = []; L.timers = []; L.hasConv = false;
   tile.forEach((t, i) => { if (t === 'M') L.magnets.push(i); if (t === 'm') L.mplates.push(i); if (t === 't') L.timers.push(i); if (t in CONV) L.hasConv = true; });
   L.dark = tile.includes('L');
+  const wb = [];
+  if (rooms) {
+    L.rooms = rooms; L.dark = false;
+    L.roomOf = tile.map(() => -1);
+    rooms.forEach((R, r) => { for (let y = R.y0; y < R.y0 + R.h; y++) for (let x = 0; x < R.w; x++) L.roomOf[y * W + x] = r; });
+    // otwory w ścianach pokoju: strona 0 góra, 1 prawo, 2 dół, 3 lewo
+    L.gaps = rooms.map(R => {
+      const g = [[], [], [], []], free = (x, y) => tile[y * W + x] !== '#';
+      for (let x = 0; x < R.w; x++) { if (free(x, R.y0)) g[0].push(R.y0 * W + x); if (free(x, R.y0 + R.h - 1)) g[2].push((R.y0 + R.h - 1) * W + x); }
+      for (let y = R.y0; y < R.y0 + R.h; y++) { if (free(0, y)) g[3].push(y * W); if (free(R.w - 1, y)) g[1].push(y * W + R.w - 1); }
+      return g;
+    });
+    for (let r = 1; r < rooms.length; r++) wb.push(wboxAt[rooms[r].letter] ?? -1);
+  }
   const S = { player, clone, boxes: sortN(boxes), heavy: sortN(heavy), filled: [], jelly: sortN(jelly), attJ: [], attK: [], carry: sortN(carry), attC: [], tog: 0, crumb: [], broken: [], tm: 0, jn: sortN(jn), jf: sortN(jf) };
+  if (wb.length) S.wb = wb;
   L.start = stick(L, S);
   return L;
 }
@@ -153,7 +186,7 @@ const isPlate = t => t === 'r' || t === 'g' || t === 'y';
 const isDoor = t => t === 'R' || t === 'G' || t === 'Y' || t === 'T';
 const wallAt = (L, S, i) => { const t = L.tile[i]; return t === '#' || t === 'M' || t === 'L' || (t === 'B' && !(S.broken || []).includes(i)); };
 const sortN = a => a.slice().sort((x, y) => x - y);
-function occupied(S) { const o = new Set([S.player, ...S.boxes, ...S.heavy, ...S.jelly, ...S.attJ, ...(S.attK || []), ...S.carry, ...S.attC]); if (S.clone >= 0) o.add(S.clone); return o; }
+function occupied(S) { const o = new Set([S.player, ...S.boxes, ...S.heavy, ...S.jelly, ...S.attJ, ...(S.attK || []), ...S.carry, ...S.attC, ...(S.wb || [])]); if (S.clone >= 0) o.add(S.clone); return o; }
 function openColors(L, player, boxSet, S) {
   const occ = S ? occupied(S) : new Set([player, ...boxSet]);
   const pressed = new Set();
@@ -392,7 +425,80 @@ function timer(L, A, B) {
   return tm === B.tm ? B : { ...B, tm };
 }
 // akcja: 0–3 ruch, 4 = podnieś/odłóż; zwraca nowy stan albo null
+// ---------- pudełka-światy ----------
+// następne pole w kierunku d; wyjście z pokoju otworem prowadzi na pole obok pudełka
+function wNext(L, S, c, d, depth = 0) {
+  const r = L.roomOf[c], R = L.rooms[r], x = c % L.W, y = (c / L.W) | 0;
+  const nx = x + DIRS[d][0], ny = y + DIRS[d][1];
+  if (nx < 0 || ny < R.y0 || nx >= R.w || ny >= R.y0 + R.h) {
+    if (r === 0 || depth > 4) return -1;
+    const b = S.wb[r - 1]; if (b < 0) return -1;
+    return wNext(L, S, b, d, depth + 1);
+  }
+  return ny * L.W + nx;
+}
+// przesuń to, co stoi na polu c, w kierunku d (z łańcuchem pchania i wchodzeniem do pudełek)
+function wPush(L, S, c, d, depth) {
+  if (depth > 16) return null;
+  const kind = S.player === c ? 'p' : S.boxes.includes(c) ? 'b' : S.wb.includes(c) ? 'w' : null;
+  if (!kind) return null;
+  const open = openColors(L, null, null, S);
+  const place = (St, t, how) => {
+    let N = kind === 'p' ? { ...St, player: t } : kind === 'b' ? { ...St, boxes: sortN([...St.boxes.filter(q => q !== c), t]) } : { ...St, wb: St.wb.map(q => q === c ? t : q) };
+    if (how) N[how] = true;
+    return N;
+  };
+  const enterable = (St, t) => {                          // czy obiekt może stanąć na t (ew. po zepchnięciu tego, co tam jest)
+    const tt = L.tile[t];
+    if (wallAt(L, St, t) || (isDoor(tt) && !open.has(tt)) || (tt in ARROW && ARROW[tt] !== d)) return null;
+    const hole = (tt === 'O' || tt === 'W' || St.crumb.includes(t)) && !St.filled.includes(t);
+    if (hole) return kind === 'b' ? { ...St, boxes: St.boxes.filter(q => q !== c), filled: sortN([...St.filled, t]), fell: true, done: true } : null;
+    return St;
+  };
+  const t = wNext(L, S, c, d);
+  if (t < 0) return null;
+  const crossed = L.roomOf[t] !== L.roomOf[c];
+  let S1 = enterable(S, t);
+  if (!S1) return null;
+  if (S1.done) { delete S1.done; return S1; }
+  if (!occupied(S).has(t)) return place(S, t, crossed ? 'crossed' : null);
+  if (!S.boxes.includes(t) && !S.wb.includes(t)) return null;
+  // najpierw próbujemy zepchnąć
+  const S2 = wPush(L, S, t, d, depth + 1);
+  if (S2) return place({ ...S2, pushed: true }, t, crossed ? 'crossed' : null);
+  // nie da się – wchodzimy do pudełka (pudełko też może wejść do innego pudełka, ale nie do samego siebie)
+  if (!S.wb.includes(t)) return null;
+  const r = S.wb.indexOf(t) + 1;
+  if (kind === 'w') {
+    const me = S.wb.indexOf(c) + 1;
+    for (let room = r, g = 0; room > 0 && g < 10; g++) { if (room === me) return null; room = L.roomOf[S.wb[room - 1]]; }
+  }
+  const gl = L.gaps[r][(d + 2) % 4];
+  if (!gl.length) return null;
+  const e = gl[gl.length >> 1];
+  let S3 = enterable(S, e);
+  if (!S3) return null;
+  if (S3.done) { delete S3.done; S3.crossed = true; return S3; }
+  if (occupied(S).has(e)) {
+    if (!S.boxes.includes(e) && !S.wb.includes(e)) return null;
+    S3 = wPush(L, S, e, d, depth + 1);
+    if (!S3) return null;
+  }
+  return place({ ...S3, entered: true }, e, 'crossed');
+}
+function worldStep(L, S, d) {
+  if (d === 4) return null;
+  let N = wPush(L, { ...S, pushed: false, fell: false, crossed: false, entered: false }, S.player, d, 0);
+  if (!N) return null;
+  if (L.tile[S.player] === '~' && !N.crumb.includes(S.player)) N.crumb = sortN([...N.crumb, S.player]);
+  if (L.tile[S.player] === 'W' && N.filled.includes(S.player)) N.filled = N.filled.filter(q => q !== S.player);
+  N = toggles(L, S, N);
+  N = timer(L, S, N);
+  N.exited = L.roomOf[N.player] < L.roomOf[S.player];
+  return N;
+}
 function step(L, S, d, facing) {
+  if (L.rooms) return worldStep(L, S, d);
   if (d === 4) return grab(L, S, facing);
   let r = subStep(L, S, d, false), N, slid = 0, flags = {};
   if (r) {
@@ -426,7 +532,7 @@ function grab(L, S, facing) {
   }
   return null;
 }
-const key = S => S.player + '|' + S.clone + '|' + (S.attK || []).join(',') + '|' + S.boxes.join(',') + '|' + S.heavy.join(',') + '|' + S.filled.join(',') + '|' + S.jelly.join(',') + '|' + S.attJ.join(',') + '|' + S.carry.join(',') + '|' + S.attC.join(',') + '|' + S.tog + '|' + S.crumb.join(',') + '|' + (S.broken || []).join(',') + '|' + (S.tm || 0) + '|' + (S.jn || []).join(',') + '|' + (S.jf || []).join(',');
+const key = S => S.player + '|' + S.clone + '|' + (S.attK || []).join(',') + '|' + S.boxes.join(',') + '|' + S.heavy.join(',') + '|' + S.filled.join(',') + '|' + S.jelly.join(',') + '|' + S.attJ.join(',') + '|' + S.carry.join(',') + '|' + S.attC.join(',') + '|' + S.tog + '|' + S.crumb.join(',') + '|' + (S.broken || []).join(',') + '|' + (S.tm || 0) + '|' + (S.jn || []).join(',') + '|' + (S.jf || []).join(',') + '|' + (S.wb || []).join(',');
 function won(L, S) {
   if (!L.exits.includes(S.player)) return false;
   if (S.clone >= 0 && !L.exits.includes(S.clone)) return false;
@@ -467,7 +573,7 @@ function solve(L, limit = 3000000) {
   }
   return { moves: -1, states: seen.size };
 }
-if (typeof module !== 'undefined') module.exports = { parseLevel, step, grab, solve, won, openColors, DIRS, ACT, key, occupied, CONV, wallAt };
+if (typeof module !== 'undefined') module.exports = { WBOX, parseLevel, step, grab, solve, won, openColors, DIRS, ACT, key, occupied, CONV, wallAt };
 
 // generator poziomów: losuje pokoje i wybiera te, które wymagają najwięcej myślenia
 const E = { parseLevel, solve, step, grab };
@@ -556,6 +662,8 @@ function rate(map) {
     const N = E.step(L, S, d);
     if (N.smashed) used.mur = 1; if (N.conveyed) used.tasma = 1; if (N.pulled) used.magnes = 1; if (N.tm > 0) used.zegar = 1;
     if (N.filled.some(x => L.tile[x] === 'W')) used.most = 1; if ((N.attJ || []).length || (N.attK || []).length) used.galaretka = 1;
+    if (N.entered) used.wejscie = 1;
+    if (S.wb && N.wb.some((b, q) => L.roomOf[b] > 0 && L.roomOf[b] !== L.roomOf[S.wb[q]])) used.zagniezdzenie = 1;
     if (N.pushed) { pushes++; if (lastPushDir !== null && lastPushDir !== d) turns++; lastPushDir = d; } S = N;
   }
   turns += grabs * 2;
@@ -657,7 +765,24 @@ const LEVELS = [{"name":"Pierwszy przycisk","hint":"Wepchnij skrzynię na czerwo
 {"name":"Odbicie","hint":"","map":"\n########\n#....Q.#\n#.r#$NX#\n#.##.###\n#.@#.RX#\n#.#..###\n########","ch":8,"par":27},
 {"name":"Krzywe zwierciadło","hint":"","map":"\n########\n#....@##\n#.Q..X.#\n#r.#.$.#\n####..##\n#XR...N#\n########","ch":8,"par":24},
 {"name":"Fioletowy cień","hint":"","map":"\n########\n#.X.@r##\n#...$..#\n#K.....#\n#F#R#.##\n###X#.##\n########","ch":8,"par":18},
-{"name":"Dwa cienie","hint":"","map":"\n########\n#.##...#\n#...K.##\n#..$X.@#\n#R##.#r#\n#X#F.#.#\n########","ch":8,"par":20}];
+{"name":"Dwa cienie","hint":"","map":"\n########\n#.##...#\n#...K.##\n#..$X.@#\n#R##.#r#\n#X#F.#.#\n########","ch":8,"par":20},
+{"name":"Pudełko","hint":"Niebieskie pudełko ma w środku pokój. Gdy nie da się go pchnąć – wchodzisz do środka!","map":"\n######\n#@A###\n##.###\n##..X#\n######\n=A\n#####\n....#\n#.#.#\n#...#\n##.##","ch":9,"par":10},
+{"name":"Skrzynia w środku","hint":"Wepchnij skrzynię do pudełka, a potem wejdź za nią i postaw ją na przycisku.","map":"\n#########\n#@.$A####\n#....####\n####R####\n#.......#\n#.....X.#\n#########\n=A\n#####\n#...#\n....#\n#.r.#\n#####","ch":9,"par":17},
+{"name":"Meta w pudełku","hint":"Wyjście jest w środku. Otwór jest tylko od dołu – pudełko musi się o coś oprzeć.","map":"\n#########\n#.......#\n#.@..A..#\n#.......#\n#########\n=A\n#####\n#.X.#\n#...#\n##.##","ch":9,"par":8},
+{"name":"Pod pudełkiem","hint":"Pudełko trzyma przycisk, a drzwi są pod nim. Przejdź przez pudełko!","map":"\n##########\n#@..A..r##\n#######R##\n#........#\n#.X......#\n##########\n=A\n#####\n....#\n#...#\n##.##","ch":9,"par":18},
+{"name":"Wyjście dla skrzyni","hint":"Skrzynia też może wyjść z pudełka otworem.","map":"\n##########\n#@....A..#\n#........#\n#.r......#\n####R#####\n#...X....#\n##########\n=A\n#####\n#...#\n#.$.#\n#...#\n##.##","ch":9,"par":25},
+{"name":"Dwa pudełka","hint":"Jedno pudełko otwiera drzwi, w drugim jest wyjście.","map":"\n###########\n#@.$A.....#\n#.........#\n#####R#####\n#.........#\n#....D....#\n#.........#\n###########\n=A\n#####\n#...#\n....#\n#.r.#\n#####\n=D\n##.##\n#...#\n#.X.#\n#####","ch":9,"par":25},
+{"name":"Magazyn pudełek","hint":"","map":"\n\n##########\n#@.......#\n#.......##\n##..O.$###\n#.....####\n###.A$#.##\n#XR...#..#\n##########\n=A\n######\n##...#\n.....#\n##.r.#\n####.#","ch":9,"par":51},
+{"name":"Kartonowy labirynt","hint":"","map":"\n\n##########\n#........#\n#@.#.....#\n#####OOA.#\n#XR.#....#\n###.$..#.#\n##.....#.#\n##########\n=A\n#####\n#r...\n#..$#\n##..#\n#####","ch":9,"par":56},
+{"name":"Pudełko w pudełku","hint":"Pudełko też można wepchnąć do innego pudełka! Wepchnij małe pudełko na przycisk w dużym.","map":"\n##########\n#@.D.A####\n#......###\n######R###\n#........#\n#.......X#\n##########\n=A\n#####\n#...#\n....#\n#.r.#\n#####\n=D\n#####\n#...#\n#...#\n#####","ch":10,"par":19},
+{"name":"Matrioszka","hint":"","map":"\n\n#########\n#.#.....#\n###..DA.#\n#XR....$#\n###.#...#\n#.r@#.O.#\n#########\n=A\n######\n#....#\n#.#..#\n.....#\n######\n=D\n###.#\n#...#\n....#\n#...#\n#####","ch":10,"par":46},
+{"name":"Pudło w pudle","hint":"","map":"\n\n#########\n#.#.....#\n#.#.....#\n#DA..@..#\n#.#R#...#\n###X##.##\n#########\n=A\n#.####\n#....#\n#.....\n#.r#.#\n######\n=D\n##.###\n#..$.#\n#....#\n#.....\n######","ch":10,"par":66},
+{"name":"Szkatułka","hint":"","map":"\n\n#########\n#.....RX#\n#.....###\n#...#.A.#\n#..##@..#\n#.#..D..#\n#########\n=A\n#.###\n#...#\n##..#\n#r...\n#####\n=D\n###.#\n#.$.#\n#...#\n#....\n#####","ch":10,"par":63},
+{"name":"Przeprowadzka","hint":"","map":"\n\n#########\n#.####X##\n#O...#R##\n#.@.....#\n#...D..A#\n#..###..#\n#########\n=A\n#.###\n#.#.#\n#...#\n#...#\n#####\n=D\n###.#\n#.$.#\n#...#\n#r.##\n##.##","ch":10,"par":56},
+{"name":"Dwa pokoje","hint":"","map":"\n\n##########\n#....$.#X#\n#..g.D.#G#\n#......#R#\n#.###.@A.#\n#......#.#\n#$#......#\n##########\n=A\n#####\n#..##\n#r..#\n#.#.#\n#.###\n=D\n#####\n#...#\n#..##\n#.#.#\n###.#","ch":10,"par":45},
+{"name":"Kartonowe miasto","hint":"","map":"\n\n##########\n#..##.#X##\n#.#...#G##\n#O#..@#R##\n#$..r..A.#\n#....D...#\n#..##$..##\n##########\n=A\n#.###\n#...#\n#...#\n#...#\n##.##\n=D\n#.####\n..g..#\n##...#\n#....#\n######","ch":10,"par":48},
+{"name":"Trzy pudełka","hint":"","map":"\n\n##########\n#...D....#\n#..#.....#\n#.###.#..#\n#.###....#\n#..@...###\n#.A....RX#\n##########\n=A\n####.#\n#....#\n...E.#\n#....#\n######\n=D\n##.##\n#...#\n#...#\n#r...\n#####\n=E\n#.####\n#.#..#\n#....#\n#.$.##\n######","ch":10,"par":46},
+{"name":"Nieskończoność","hint":"","map":"\n\n##########\n#..##....#\n#.......$#\n###.A.#..#\n#XR......#\n###.@E...#\n#...######\n##########\n=A\n#####\n#..##\n....#\n#D..#\n#####\n=D\n##.##\n#r..#\n#....\n#...#\n#####\n=E\n###.#\n#...#\n#.#.#\n#....\n#####","ch":10,"par":46}];
 if (typeof module !== "undefined") module.exports = LEVELS;
 
 const $ = id => document.getElementById(id);
@@ -678,7 +803,7 @@ function loadLevel(i, rnd) {
   $('title').textContent = !rnd ? `Poziom ${i + 1}: ${def.name}` : rnd.kind === 'daily' ? `📅 Wyzwanie dnia – ${rnd.day}` : rnd.kind === 'custom' ? `🛠 ${rnd.name || 'Własny poziom'}` : `🎲 Losowy poziom (${rnd.tierName})`;
   $('hint').textContent = L.hintText;
   $('ov').style.display = 'none';
-  const BG = { 1: ['#2a2f55', '#141629'], 2: ['#234536', '#10201a'], 3: ['#1f4560', '#0d1c2a'], 4: ['#45305a', '#1b1226'], 5: ['#4d3c28', '#1f170e'], 6: ['#15172a', '#05060c'], 7: ['#4a2f2a', '#1e110e'], 8: ['#173f52', '#081a24'] };
+  const BG = { 1: ['#2a2f55', '#141629'], 2: ['#234536', '#10201a'], 3: ['#1f4560', '#0d1c2a'], 4: ['#45305a', '#1b1226'], 5: ['#4d3c28', '#1f170e'], 6: ['#15172a', '#05060c'], 7: ['#4a2f2a', '#1e110e'], 8: ['#173f52', '#081a24'], 9: ['#4a3550', '#1a1020'], 10: ['#2f3a66', '#0e1024'] };
   const bg = BG[!rnd ? def.ch : 1] || BG[1]; document.body.style.setProperty('--bg1', bg[0]); document.body.style.setProperty('--bg2', bg[1]);
   resize(); hud(); draw();
 }
@@ -713,6 +838,7 @@ function tryMove(d, auto) {
   if (N.smashed) { sfx('smash'); if (!toast.seenSmash) { toast.seenSmash = 1; toast('🧱 Mur się rozsypał!', 1400); } }
   else if (N.teleported) sfx('tele'); else if (N.fell) sfx(N.filled.some(x => L.tile[x] === 'W' && !from.filled.includes(x)) ? 'splash' : 'fall'); else if (N.pulled) sfx('magnet'); else if (N.pushed) sfx('push'); else if (N.slid) sfx('slide'); else sfx('step');
   if (N.conveyed) setTimeout(() => sfx('conv'), 90);
+  if (L.rooms && L.roomOf[N.player] !== L.roomOf[from.player]) { sfx('tele'); toast(L.roomOf[N.player] > 0 ? '📦 Jesteś w środku pudełka' : '📦 Wyszedłeś z pudełka', 1100); }
   if (N.tm === 5 && from.tm !== 5) sfx('tick');
   if (from.filled.some(x => L.tile[x] === 'W' && !N.filled.includes(x))) { sfx('splash'); toast('🌊 Most zatonął', 1200); }
 }
@@ -795,7 +921,7 @@ function confetti() {
   fx.width = innerWidth; fx.height = innerHeight;
   const P = [], cols = ['#ffd54a', '#7dffb0', '#5ec8ff', '#ff7cf5', '#ff5d6c', '#c792ff'];
   for (const e of L.exits) {
-    const ex = r.left + (e % L.W + .5) * TS, ey = r.top + (Math.floor(e / L.W) + .5) * TS;
+    const ex = r.left + (e % L.W - VR.x0 + .5) * TS, ey = r.top + (Math.floor(e / L.W) - VR.y0 + .5) * TS;
     for (let k = 0; k < 70; k++) { const a = Math.random() * 6.28, v = 3 + Math.random() * 7; P.push({ x: ex, y: ey, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 4, s: 4 + Math.random() * 5, c: cols[k % cols.length], rot: Math.random() * 6, vr: Math.random() - .5 }); }
     P.push({ ring: 1, x: ex, y: ey, r: 4 });
   }
@@ -813,14 +939,35 @@ function confetti() {
   requestAnimationFrame(tick);
 }
 // ---------- rysowanie ----------
-let TS = 48, shake = null;
+// niebieskie pudełko z miniaturą pokoju w środku (na żywo: skrzynie i gracz też widać)
+function drawWorldBox(X, Y, T, r, st, depth = 0) {
+  const R = L.rooms[r], pad = T * .06, inner = T - 2 * pad, c = inner / Math.max(R.w, R.h);
+  const ox = X + pad + (inner - c * R.w) / 2, oy = Y + pad + (inner - c * R.h) / 2;
+  ctx.fillStyle = '#6f8cff'; rr(X + pad, Y + pad, inner, inner, T * .1); ctx.fill();
+  const occB = new Set(st.boxes), W = L.W;
+  for (let y = 0; y < R.h; y++) for (let x = 0; x < R.w; x++) {
+    const i = (R.y0 + y) * W + x, t = L.tile[i], px = ox + x * c, py = oy + y * c;
+    ctx.fillStyle = t === '#' ? '#8fa6ff' : t === 'X' ? '#3d9e6c' : '#24316f';
+    ctx.fillRect(px, py, c + .5, c + .5);
+    if ('rgy'.includes(t) && t !== '') { ctx.strokeStyle = COLORS[t.toUpperCase()]; ctx.lineWidth = Math.max(1, c * .15); ctx.strokeRect(px + c * .2, py + c * .2, c * .6, c * .6); }
+    if (occB.has(i)) { ctx.fillStyle = '#c98a4b'; ctx.fillRect(px + c * .1, py + c * .1, c * .8, c * .8); }
+    if (st.player === i) { ctx.fillStyle = '#5ec8ff'; ctx.fillRect(px + c * .08, py + c * .08, c * .84, c * .84); }
+    const q = st.wb.indexOf(i);
+    if (q >= 0) { if (depth < 2) drawWorldBox(px, py, c, q + 1, st, depth + 1); else { ctx.fillStyle = '#6f8cff'; ctx.fillRect(px, py, c, c); } }
+  }
+  ctx.strokeStyle = '#3a54c8'; ctx.lineWidth = Math.max(2, T * .05); rr(X + pad, Y + pad, inner, inner, T * .1); ctx.stroke();
+}
+let TS = 48, shake = null, VR = null;
+const roomDepth = (st, r) => { let d = 0; for (let g = 0; r > 0 && g < 10; g++) { d++; r = L.roomOf[st.wb[r - 1]]; } return d; };
+const roomRect = st => L.rooms ? L.rooms[L.roomOf[st.player]] || L.rooms[0] : { x0: 0, y0: 0, w: L.W, h: L.H };
 const COLORS = { R: '#ff5d6c', G: '#52d97a', Y: '#ffd23f', T: '#3fd6c8' };
 function resize() {
   if (!L) return;
   const maxW = innerWidth * 0.96, maxH = innerHeight - $('top').offsetHeight - 110 - ($('pad').offsetHeight || 0);
-  TS = Math.floor(Math.max(18, Math.min(maxW / L.W, maxH / L.H, 72)));
+  VR = roomRect(anim ? anim.to : S);
+  TS = Math.floor(Math.max(18, Math.min(maxW / VR.w, maxH / VR.h, 72)));
   const dpr = window.devicePixelRatio || 1;
-  cv.width = L.W * TS * dpr; cv.height = L.H * TS * dpr; cv.style.width = L.W * TS + 'px'; cv.style.height = L.H * TS + 'px';
+  cv.width = VR.w * TS * dpr; cv.height = VR.h * TS * dpr; cv.style.width = VR.w * TS + 'px'; cv.style.height = VR.h * TS + 'px';
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   $('wrap').style.top = $('top').offsetHeight + 'px';
 }
@@ -828,20 +975,32 @@ addEventListener('resize', () => { resize(); draw(); });
 function rr(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 function draw(a, k = 1) {
   if (!L) return;
+  const vr = roomRect(a ? a.to : S);
+  if (vr !== VR) {                                       // wejście do pudełka / wyjście z niego: zmiana widoku z „zoomem”
+    const st = a ? a.to : S, inner = VR && L.rooms && roomDepth(st, L.rooms.indexOf(vr)) > roomDepth(st, L.rooms.indexOf(VR));
+    const first = !VR || !L.rooms; resize();
+    if (!first && !window.__fast) cv.animate(inner ? [{ transform: 'scale(.25)', opacity: .2 }, { transform: 'scale(1)', opacity: 1 }] : [{ transform: 'scale(2.2)', opacity: .2 }, { transform: 'scale(1)', opacity: 1 }], { duration: 320, easing: 'ease-out' });
+  }
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.save(); ctx.translate(-VR.x0 * TS, -VR.y0 * TS);
+  try { drawInner(a, k); } finally { ctx.restore(); }
+}
+function drawInner(a, k) {
   const W = L.W, H = L.H, T = TS;
   const state = a ? a.to : S;
   const filled = new Set(state.filled), crumb = new Set(state.crumb || []);
   const open = openColors(L, null, null, state), occ = occupied(state);
   const now = performance.now();
-  ctx.clearRect(0, 0, W * T, H * T);
   const label = (txt, X, Y, size, color) => { ctx.fillStyle = color; ctx.font = `bold ${size}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, X, Y); };
   // ---- pola
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  const inBox = !!(L.rooms && VR.y0 > 0);
+  const WALL1 = inBox ? '#4a66d8' : '#3b4170', WALL2 = inBox ? '#6a86f0' : '#4c5390', FL1 = inBox ? '#1c2a63' : '#1d2140', FL2 = inBox ? '#20306e' : '#20254a';
+  for (let y = VR.y0; y < VR.y0 + VR.h; y++) for (let x = VR.x0; x < VR.x0 + VR.w; x++) {
     const i = y * W + x, t = L.tile[i], X = x * T, Y = y * T;
     const brokenHere = (state.broken || []).includes(i);
     if (t === '#' || t === 'M' || t === 'L' || (t === 'B' && !brokenHere)) {
-      ctx.fillStyle = '#3b4170'; ctx.fillRect(X, Y, T, T);
-      ctx.fillStyle = '#4c5390'; ctx.fillRect(X + 2, Y + 2, T - 4, T * 0.55);
+      ctx.fillStyle = WALL1; ctx.fillRect(X, Y, T, T);
+      ctx.fillStyle = WALL2; ctx.fillRect(X + 2, Y + 2, T - 4, T * 0.55);
       ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(X, Y + T - 3, T, 3);
       if (t === 'B') {                                 // kruchy mur: cegły z pęknięciami
         ctx.fillStyle = '#8a5a4a'; ctx.fillRect(X + 2, Y + 2, T - 4, T - 4);
@@ -864,7 +1023,11 @@ function draw(a, k = 1) {
       }
       continue;
     }
-    ctx.fillStyle = (x + y) % 2 ? '#1d2140' : '#20254a'; ctx.fillRect(X, Y, T, T);
+    ctx.fillStyle = (x + y) % 2 ? FL1 : FL2; ctx.fillRect(X, Y, T, T);
+    if (inBox && (x === VR.x0 || y === VR.y0 || x === VR.x0 + VR.w - 1 || y === VR.y0 + VR.h - 1)) {   // otwór w ścianie pudełka
+      ctx.fillStyle = 'rgba(160,190,255,.18)'; ctx.fillRect(X, Y, T, T);
+      label({ 0: '▲', 1: '▶', 2: '▼', 3: '◀' }[y === VR.y0 ? 0 : x === VR.x0 + VR.w - 1 ? 1 : y === VR.y0 + VR.h - 1 ? 2 : 3], X + T / 2, Y + T / 2, T * .3, 'rgba(190,210,255,.45)');
+    }
     if (t === 'B') {                                   // gruz po rozbitym murze
       ctx.fillStyle = '#6a4438'; for (const [u, v, r2] of [[.3, .7, .08], [.55, .62, .1], [.72, .78, .07], [.42, .82, .06]]) { ctx.beginPath(); ctx.arc(X + T * u, Y + T * v, T * r2, 0, 7); ctx.fill(); }
     }
@@ -962,7 +1125,7 @@ function draw(a, k = 1) {
   }
   // ---- animacja: skąd dokąd jedzie każdy obiekt
   const pos = i => [i % W, Math.floor(i / W)];
-  const lerp = (f, t2) => { const [fx, fy] = pos(f), [tx, ty] = pos(t2); return [fx + (tx - fx) * k, fy + (ty - fy) * k]; };
+  const lerp = (f, t2) => { if (L.rooms && L.roomOf[f] !== L.roomOf[t2]) return pos(t2); const [fx, fy] = pos(f), [tx, ty] = pos(t2); return [fx + (tx - fx) * k, fy + (ty - fy) * k]; };
   const tele = a && a.to.teleported, anim = a && k < 1;
   const pairMove = (fromArr, toArr) => { const gone = fromArr.filter(x => !toArr.includes(x)), came = toArr.filter(x => !fromArr.includes(x)); return gone.length === 1 && came.length === 1 ? [gone[0], came[0]] : null; };
   const boxMove = anim ? pairMove(a.from.boxes, state.boxes) : null, heavyMove = anim ? pairMove(a.from.heavy, state.heavy) : null;
@@ -980,6 +1143,11 @@ function draw(a, k = 1) {
   };
   for (const b of state.boxes) { const p = boxMove && b === boxMove[1] ? lerp(boxMove[0], boxMove[1]) : pos(b); drawBox(p[0], p[1]); }
   for (const b of state.heavy) { const p = heavyMove && b === heavyMove[1] ? lerp(heavyMove[0], heavyMove[1]) : pos(b); drawBox(p[0], p[1], 0, true); }
+  if (state.wb) state.wb.forEach((b, q) => {
+    if (b < 0 || L.roomOf[b] !== L.roomOf[VR.y0 * W + VR.x0]) return;
+    const f = anim && a.from.wb ? a.from.wb[q] : b, [x, y] = f !== b ? lerp(f, b) : pos(b);
+    drawWorldBox(x * T, y * T, T, q + 1, state);
+  });
   if (fellBox) { const [fx, fy] = pos(fellBox[0]); const n = a.to.filled.find(f => !a.from.filled.includes(f)); if (n !== undefined) { const p = lerp(fellBox[0], n); drawBox(p[0], p[1], k, a.from.heavy.includes(fellBox[0])); } }
   // ---- galaretki i klocki do noszenia
   const wob = Math.sin(now / 180) * T * .02;
@@ -1151,7 +1319,7 @@ function showLevels() {
   const unlocked = i => i === 0 || progress[i - 1] || progress[i] || LEVELS[i].ch !== LEVELS[i - 1].ch;
   const cell = (l, i) => { const p = progress[i], lock = !unlocked(i);
     return `<div class="lv ${p ? 'done' : ''} ${i === cur && !randomLv ? 'cur' : ''} ${lock ? 'lock' : ''}" data-i="${i}" title="${l.name}">${lock ? '🔒' : i + 1}<small>${p ? '⭐'.repeat(p.stars) : ''}</small></div>`; };
-  const CH = { 1: '📦 Rozdział 1 – skrzynie, przyciski i dziury', 2: '🟩 Rozdział 2 – galaretka i klocek do noszenia', 3: '🧊 Rozdział 3 – lód i teleporty', 4: '🔀 Rozdział 4 – przełączniki, strzałki i krucha podłoga', 5: '⚓ Rozdział 5 – ciężka skrzynia i klon', 6: '🌑 Rozdział 6 – ciemność', 7: '🧲 Rozdział 7 – kruchy mur, taśmy i magnes', 8: '💧 Rozdział 8 – woda, zegar, lustrzany klon i kolorowe galaretki' };
+  const CH = { 1: '📦 Rozdział 1 – skrzynie, przyciski i dziury', 2: '🟩 Rozdział 2 – galaretka i klocek do noszenia', 3: '🧊 Rozdział 3 – lód i teleporty', 4: '🔀 Rozdział 4 – przełączniki, strzałki i krucha podłoga', 5: '⚓ Rozdział 5 – ciężka skrzynia i klon', 6: '🌑 Rozdział 6 – ciemność', 7: '🧲 Rozdział 7 – kruchy mur, taśmy i magnes', 8: '💧 Rozdział 8 – woda, zegar, lustrzany klon i kolorowe galaretki', 9: '📦 Rozdział 9 – pudełka z pokojem w środku', 10: '🎁 Rozdział 10 – pudełko w pudełku (trudne)' };
   const chStars = c => LEVELS.reduce((a, l, i) => a + (l.ch === c && progress[i] ? progress[i].stars : 0), 0), chMax = c => LEVELS.filter(l => l.ch === c).length * 3;
   const chs = [...new Set(LEVELS.map(l => l.ch))];
   const mine = myLevels.length ? `<h3 style="margin:10px 0 0">🛠 Moje poziomy</h3><div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:8px 0">${myLevels.map((l, i) => `<span class="lv" style="font-size:15px;padding:8px 12px" data-my="${i}">${l.name.replace(/</g, '')} <a href="#" data-ed="${i}" title="edytuj" style="text-decoration:none">✏️</a> <a href="#" data-del="${i}" title="usuń" style="text-decoration:none">🗑️</a></span>`).join('')}</div>` : '';
@@ -1189,6 +1357,8 @@ function showRules() {
     ⏱ <b>Zegar</b> – wejście na niego otwiera turkusowe drzwi na <b>5 ruchów</b> (liczba na drzwiach pokazuje, ile zostało).<br>
     ${ic('#2b2d3a', 'border:2px solid #f2b84b')} <b>Taśma</b> – po każdym Twoim ruchu przesuwa o 1 pole wszystko, co na niej stoi (Ciebie też).<br>
     ${ic('#2f7fc4')} <b>Woda</b> – skrzynia wepchnięta do wody robi most. Po moście przejdziesz raz – gdy z niego zejdziesz, tonie.<br>
+    ${ic('#6f8cff')} <b>Pudełko z pokojem</b> – niebieskie pudełko pchasz jak skrzynię. Gdy nie da się go pchnąć (coś je blokuje), wchodzisz do środka przez otwór w jego ścianie – skrzynia wpychana do pudełka też tam wpada. Wychodzisz otworem i stajesz obok pudełka.<br>
+    🎁 <b>Pudełko w pudełku</b> – niebieskie pudełko też można wepchnąć do innego pudełka (ale nie do samego siebie).<br>
     💡 <b>Ciemność</b> – na poziomach z lampami widzisz tylko pola blisko siebie, klona i lamp. Resztę musisz zapamiętać!<br>
     🟩🟦 <b>Wyjście na 2 pola</b> – musisz zająć je oba: Ty i to, co masz przy sobie. Pomyśl, z której strony się przyczepić!<br>
     ⭐ za wyjście, ⭐⭐ gdy zmieścisz się w 1,5× najmniejszej liczby ruchów, ⭐⭐⭐ za najmniejszą możliwą liczbę ruchów (komputer ją policzył).<br><br>
