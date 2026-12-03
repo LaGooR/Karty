@@ -1108,10 +1108,10 @@ function renderPanel(hy) {
   if ($('musikBtn')) $('musikBtn').onclick = () => humanMusik(0);
   P.querySelectorAll('[data-mus]').forEach(b => b.onclick = () => humanMusik(+b.dataset.mus));
   P.querySelectorAll('[data-give]').forEach(b => b.onclick = () => humanGive(+b.dataset.give));
-  if ($('discBtn')) $('discBtn').onclick = humanDiscard;
+  if ($('discBtn')) $('discBtn').onclick = () => humanDiscard();
   if ($('decMinus')) $('decMinus').onclick = () => { declareV -= 10; render(); };
   if ($('decPlus')) $('decPlus').onclick = () => { declareV += 10; render(); };
-  if ($('decBtn')) $('decBtn').onclick = humanDeclare;
+  if ($('decBtn')) $('decBtn').onclick = () => humanDeclare();
 }
 
 // ---------- historia rozdania ----------
