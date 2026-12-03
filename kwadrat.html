@@ -127,14 +127,14 @@ function parseLevel(txt) {
   const partner = {};
   for (const k in tele) if (tele[k].length === 2) { partner[tele[k][0]] = tele[k][1]; partner[tele[k][1]] = tele[k][0]; }
   const L = { W, H, tile, exits, exit: exits[0], holes, partner };
-  const S = { player, clone, boxes: sortN(boxes), heavy: sortN(heavy), filled: [], jelly: sortN(jelly), attJ: [], carry: sortN(carry), attC: [], tog: 0, crumb: [] };
+  const S = { player, clone, boxes: sortN(boxes), heavy: sortN(heavy), filled: [], jelly: sortN(jelly), attJ: [], attK: [], carry: sortN(carry), attC: [], tog: 0, crumb: [] };
   L.start = stick(L, S);
   return L;
 }
 const isPlate = t => t === 'r' || t === 'g' || t === 'y';
 const isDoor = t => t === 'R' || t === 'G' || t === 'Y';
 const sortN = a => a.slice().sort((x, y) => x - y);
-function occupied(S) { const o = new Set([S.player, ...S.boxes, ...S.heavy, ...S.jelly, ...S.attJ, ...S.carry, ...S.attC]); if (S.clone >= 0) o.add(S.clone); return o; }
+function occupied(S) { const o = new Set([S.player, ...S.boxes, ...S.heavy, ...S.jelly, ...S.attJ, ...(S.attK || []), ...S.carry, ...S.attC]); if (S.clone >= 0) o.add(S.clone); return o; }
 function openColors(L, player, boxSet, S) {
   const occ = S ? occupied(S) : new Set([player, ...boxSet]);
   const pressed = new Set();
@@ -144,8 +144,19 @@ function openColors(L, player, boxSet, S) {
   return open;
 }
 const near = (W, a, b) => Math.abs(a % W - b % W) + Math.abs(((a / W) | 0) - ((b / W) | 0)) === 1;
-// galaretki dotykające gracza albo przyklejonej galaretki przyklejają się
-function stick(L, S) {
+// galaretki dotykające gracza albo przyklejonej galaretki przyklejają się (potem to samo dla klona)
+function stick(L, S) { return stickClone(L, stickPlayer(L, S)); }
+function stickClone(L, S) {
+  if (S.clone < 0 || !S.jelly.length) return S;
+  let free = S.jelly.slice(), att = (S.attK || []).slice(), changed = true;
+  while (changed) {
+    changed = false;
+    for (const j of free) if (near(L.W, j, S.clone) || att.some(a => near(L.W, a, j))) { att.push(j); free = free.filter(x => x !== j); changed = true; break; }
+  }
+  if (att.length === (S.attK || []).length) return S;
+  return { ...S, jelly: sortN(free), attK: sortN(att) };
+}
+function stickPlayer(L, S) {
   let free = S.jelly.slice(), att = S.attJ.slice(), changed = true;
   while (changed) {
     changed = false;
@@ -160,7 +171,7 @@ function subStep(L, S, d, sliding) {
   const [dx, dy] = DIRS[d], W = L.W;
   const shift = i => { const x = i % W + dx, y = ((i / W) | 0) + dy; return x < 0 || y < 0 || x >= W || y >= L.H ? -1 : y * W + x; };
   const boxSet = new Set(S.boxes), heavySet = new Set(S.heavy), filled = new Set(S.filled), crumb = new Set(S.crumb);
-  const freeSet = new Set([...S.jelly, ...S.carry]); if (S.clone >= 0) freeSet.add(S.clone);
+  const freeSet = new Set([...S.jelly, ...S.carry, ...(S.attK || [])]); if (S.clone >= 0) freeSet.add(S.clone);
   const open = openColors(L, null, null, S);
   const isHole = i => (L.tile[i] === 'O' || crumb.has(i)) && !filled.has(i);
   let jm = S.attJ.slice(), torn = [];
@@ -214,7 +225,7 @@ function subStep(L, S, d, sliding) {
   if (L.tile[S.player] === '~' && !crumb.has(S.player)) N.crumb = sortN([...crumb, S.player]);
   // pchnięta skrzynia jedzie po lodzie / wpada do teleportu
   if (pushedTo >= 0) N = boxAfter(L, N, pushedTo, pushedKind, d);
-  N = stick(L, N);
+  N = stickPlayer(L, N);
   N.pushed = pushed; N.fell = fell; N.torn = torn.filter(j => N.jelly.includes(j)).length;
   // teleport gracza (z tym, co trzyma)
   let teleported = false;
@@ -226,7 +237,7 @@ function subStep(L, S, d, sliding) {
     if (ok) {
       const jOk = N.attJ.filter(j => { const t = j + off; return t >= 0 && t < L.tile.length && L.tile[t] !== '#' && !isHole(t) && !occ.has(t); });
       const jTorn = N.attJ.filter(j => !jOk.includes(j));
-      N = stick(L, { ...N, player: pt, attC: sortN(N.attC.map(c => c + off)), attJ: [], jelly: sortN([...N.jelly, ...jTorn, ...jOk.map(j => j + off)]) });
+      N = stickPlayer(L, { ...N, player: pt, attC: sortN(N.attC.map(c => c + off)), attJ: [], jelly: sortN([...N.jelly, ...jTorn, ...jOk.map(j => j + off)]) });
       N.pushed = pushed; N.fell = fell; N.torn = jTorn.length; teleported = true;
     }
   }
@@ -269,12 +280,12 @@ function cloneStep(L, S, d) {
   if (S.clone < 0) return S;
   let C = S;
   for (let guard = 0; guard < 40; guard++) {
-    const fake = { ...C, player: C.clone, clone: -1, attJ: [], attC: [], jelly: [...C.jelly, ...C.attJ], carry: [...C.carry, ...C.attC] };
-    const fakeBlock = { ...fake, jelly: [...fake.jelly], carry: [...fake.carry, C.player] };   // gracz blokuje klona
-    const r = subStep(L, fakeBlock, d, guard > 0);
+    // klon idzie ze swoimi galaretkami; gracz i to, co ma przy sobie, blokują klona
+    const fake = { ...C, player: C.clone, clone: -1, attJ: C.attK || [], attK: [], attC: [], jelly: C.jelly, carry: [...C.carry, ...C.attC, ...C.attJ, C.player] };
+    const r = subStep(L, fake, d, guard > 0);
     if (!r) break;
     const R = r.S;
-    C = { ...C, clone: R.player, boxes: R.boxes, heavy: R.heavy, filled: R.filled, crumb: R.crumb, tog: R.tog };
+    C = { ...C, clone: R.player, attK: R.attJ, jelly: R.jelly, boxes: R.boxes, heavy: R.heavy, filled: R.filled, crumb: R.crumb, tog: R.tog };
     if (r.teleported || L.tile[C.clone] !== 'I') break;
   }
   return C;
@@ -312,11 +323,11 @@ function grab(L, S, facing) {
   }
   return null;
 }
-const key = S => S.player + '|' + S.clone + '|' + S.boxes.join(',') + '|' + S.heavy.join(',') + '|' + S.filled.join(',') + '|' + S.jelly.join(',') + '|' + S.attJ.join(',') + '|' + S.carry.join(',') + '|' + S.attC.join(',') + '|' + S.tog + '|' + S.crumb.join(',');
+const key = S => S.player + '|' + S.clone + '|' + (S.attK || []).join(',') + '|' + S.boxes.join(',') + '|' + S.heavy.join(',') + '|' + S.filled.join(',') + '|' + S.jelly.join(',') + '|' + S.attJ.join(',') + '|' + S.carry.join(',') + '|' + S.attC.join(',') + '|' + S.tog + '|' + S.crumb.join(',');
 function won(L, S) {
   if (!L.exits.includes(S.player)) return false;
   if (S.clone >= 0 && !L.exits.includes(S.clone)) return false;
-  const occ = new Set([S.player, ...S.attJ, ...S.attC]); if (S.clone >= 0) occ.add(S.clone);
+  const occ = new Set([S.player, ...S.attJ, ...S.attC, ...(S.attK || [])]); if (S.clone >= 0) occ.add(S.clone);
   return L.exits.every(e => occ.has(e));
 }
 const hasGrab = L => L.tile.includes('P') || L.start.carry.length > 0;
@@ -538,7 +549,7 @@ function tryMove(d, auto) {
   hist.push(S); const from = S; S = N; moves++;
   // podpowiedź: jeśli idziemy zgodnie z nią, przesuwamy ją
   if (hintPath && hintPath[0] === 'URDL'[d]) hintPath = hintPath.slice(1); else hintPath = null;
-  const newly = N.attJ.filter(j => !from.attJ.includes(j) && !from.attJ.map(a => a + DIRS[d][0] + DIRS[d][1] * L.W).includes(j));
+  const newly = [...N.attJ, ...(N.attK || [])].filter(j => from.jelly.includes(j));
   if (N.torn) { toast('💥 Galaretka się oderwała – nie zmieściła się', 1600); sfx('fall'); }
   else if (newly.length) { toast('🟩 Galaretka się przykleiła!', 1500); sfx('stick'); }
   hud();
@@ -753,12 +764,18 @@ function draw(a, k = 1) {
   const wasAttJ = j => anim && a.from.attJ.length && !a.from.jelly.includes(j);
   for (const j of state.attJ) { const [x, y] = wasAttJ(j) ? shiftBack(j) : pos(j); drawJelly(x, y, true); }
   for (const c of state.attC) { const [x, y] = anim && a.from.attC.length ? shiftBack(c) : pos(c); drawCarry(x, y, true); }
+  // galaretki przyklejone do klona
+  const attK = state.attK || [], cdx = a && a.from.clone >= 0 ? (state.clone % W) - (a.from.clone % W) : 0, cdy = a && a.from.clone >= 0 ? Math.floor(state.clone / W) - Math.floor(a.from.clone / W) : 0;
+  const kBack = j => anim && (a.from.attK || []).length && !a.from.jelly.includes(j) && Math.abs(cdx) + Math.abs(cdy) <= 1 ? [j % W - cdx * (1 - k), Math.floor(j / W) - cdy * (1 - k)] : pos(j);
+  for (const j of attK) { const [x, y] = kBack(j); drawJelly(x, y, true); }
   // ---- klon
   if (state.clone >= 0) {
     let [cx, cy] = anim && a.from.clone >= 0 ? lerp(a.from.clone, state.clone) : pos(state.clone);
     const X = cx * T, Y = cy * T, pad = T * .2;
     ctx.globalAlpha = .85; ctx.fillStyle = '#c792ff'; ctx.shadowColor = '#c792ff'; ctx.shadowBlur = 12; rr(X + pad, Y + pad, T - 2 * pad, T - 2 * pad, T * .12); ctx.fill(); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
     ctx.fillStyle = '#2a1240'; ctx.beginPath(); ctx.arc(X + T * .4, Y + T * .44, T * .055, 0, 7); ctx.arc(X + T * .6, Y + T * .44, T * .055, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = Math.max(2, T * .06);
+    for (const j of attK) { const [x, y] = kBack(j); if (Math.abs(x - cx) + Math.abs(y - cy) <= 1.01) { ctx.beginPath(); ctx.moveTo(X + T / 2, Y + T / 2); ctx.lineTo(x * T + T / 2, y * T + T / 2); ctx.stroke(); } }
   }
   // ---- gracz
   let [px, py] = pos(state.player);
@@ -881,7 +898,7 @@ function showRules() {
     ➡️ <b>Strzałka</b> – na to pole wejdziesz tylko w kierunku strzałki (skrzynia też).<br>
     ${ic('#3a3150')} <b>Krucha podłoga</b> – możesz po niej przejść raz; gdy zejdziesz, zapada się w dziurę.<br>
     ${ic('#7d8597')} <b>Ciężka skrzynia ⚓</b> – zwykłym pchnięciem się nie ruszy. Pchniesz ją z rozpędu (ślizgając się po lodzie) albo gdy za Tobą jest przyklejona galaretka lub trzymany klocek.<br>
-    ${ic('#c792ff')} <b>Klon</b> – fioletowy kwadracik robi dokładnie te same ruchy co Ty (gdy coś go zablokuje, stoi). Oboje musicie stanąć na wyjściu.<br>
+    ${ic('#c792ff')} <b>Klon</b> – fioletowy kwadracik robi dokładnie te same ruchy co Ty (gdy coś go zablokuje, stoi). Galaretka przykleja się też do niego. Oboje musicie stanąć na wyjściu.<br>
     🟩🟦 <b>Wyjście na 2 pola</b> – musisz zająć je oba: Ty i to, co masz przy sobie. Pomyśl, z której strony się przyczepić!<br>
     ⭐⭐⭐ za wyjście w najmniejszej możliwej liczbie ruchów (komputer ją policzył).<br><br>
     ⌨️ Strzałki / WASD – ruch · <b>spacja</b> – podnieś/odłóż klocek · <b>Z</b> – cofnij · <b>R</b> – od nowa · <b>H</b> – podpowiedź. Na telefonie: przesuń palcem albo użyj strzałek pod planszą.</div>
