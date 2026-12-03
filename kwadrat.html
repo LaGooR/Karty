@@ -1,0 +1,1151 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Ucieczka z kwadratu – gra logiczna</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: "Segoe UI", system-ui, sans-serif; color: #e8ecff;
+    background: radial-gradient(circle at 50% 30%, #2a2f55, #141629 70%); user-select: none; -webkit-user-select: none; touch-action: none; }
+  #top { position: fixed; top: 0; left: 0; right: 0; min-height: 52px; display: flex; align-items: center; gap: 6px 8px; padding: 7px 12px; background: rgba(0,0,0,.25); z-index: 50; flex-wrap: wrap; }
+  #top h1 { font-size: 19px; margin: 0 8px 0 0; white-space: nowrap; }
+  .btn { background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.22); border-radius: 9px; padding: 6px 11px; font-weight: 700; font-size: 14px; cursor: pointer; white-space: nowrap; font-family: inherit; }
+  .btn:hover { background: rgba(255,255,255,.2); }
+  .btn.main { background: #ffd54a; color: #2a2410; border-color: #ffd54a; }
+  .btn:disabled { opacity: .35; cursor: default; }
+  .btn.big { font-size: 17px; padding: 9px 16px; }
+  #hud { margin-left: auto; font-weight: 700; font-size: 15px; white-space: nowrap; }
+  #hud b { color: #ffe08a; }
+  #wrap { position: fixed; left: 0; right: 0; top: 52px; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  #title { font-size: 20px; font-weight: 800; margin: 6px 0 2px; text-align: center; }
+  #hint { font-size: 15px; opacity: .85; min-height: 22px; text-align: center; max-width: 92vw; margin-bottom: 8px; }
+  canvas { display: block; border-radius: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  #pad { display: none; margin-top: 10px; grid-template-columns: 58px 58px 58px; grid-template-rows: 52px 52px 44px; gap: 6px; }
+  #pad button { font-size: 24px; padding: 0; }
+  @media (pointer: coarse) { #pad { display: grid; } }
+  .overlay { position: fixed; inset: 0; background: rgba(5,6,20,.6); display: none; align-items: center; justify-content: center; z-index: 90; }
+  .box { background: #232850; border: 2px solid rgba(255,255,255,.2); border-radius: 18px; padding: 22px 26px; text-align: center; max-width: 94%; max-height: 92%; overflow: auto; box-shadow: 0 10px 50px rgba(0,0,0,.6); }
+  .box h2 { margin: 0 0 10px; font-size: 26px; }
+  .stars { font-size: 44px; letter-spacing: 6px; margin: 4px 0 8px; }
+  .stars .off { opacity: .2; }
+  .grid { display: grid; grid-template-columns: repeat(6, 92px); gap: 10px; justify-content: center; margin: 12px 0; }
+  @media (max-width: 700px) { .grid { grid-template-columns: repeat(4, 74px); } }
+  .lv { background: rgba(255,255,255,.08); border: 2px solid rgba(255,255,255,.15); border-radius: 12px; padding: 8px 4px; cursor: pointer; font-weight: 800; font-size: 20px; }
+  .lv small { display: block; font-size: 12px; font-weight: 700; letter-spacing: 1px; color: #ffd54a; min-height: 15px; }
+  .lv.done { border-color: #7be08a; } .lv.cur { border-color: #ffd54a; }
+  .lv.lock { opacity: .3; cursor: default; }
+  .lv:hover:not(.lock) { background: rgba(255,255,255,.16); }
+  .pal { padding: 2px; line-height: 0; } .pal canvas { width: 30px; height: 30px; border-radius: 4px; }
+  .rules { text-align: left; font-size: 15px; line-height: 1.7; max-width: 560px; }
+  .ico { display: inline-block; width: 22px; height: 22px; border-radius: 5px; vertical-align: middle; margin-right: 4px; }
+  #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); background: rgba(0,0,0,.85); padding: 10px 18px; border-radius: 12px; font-weight: 700; display: none; z-index: 95; max-width: 90vw; text-align: center; }
+</style>
+</head>
+<body>
+<div id="top">
+  <h1>🔲 Ucieczka z kwadratu</h1>
+  <button class="btn" id="lvBtn">🗂 Poziomy</button>
+  <button class="btn" id="undoBtn" title="Cofnij (Z)">↶ Cofnij</button>
+  <button class="btn" id="resetBtn" title="Od nowa (R)">⏮ Od nowa</button>
+  <button class="btn" id="hintBtn" title="Podpowiedź (H)">💡 Podpowiedź</button>
+  <button class="btn" id="randBtn">🎲 Losowy</button>
+  <button class="btn" id="dailyBtn">📅 Wyzwanie dnia</button>
+  <button class="btn" id="editBtn">🛠 Edytor</button>
+  <button class="btn" id="rulesBtn">❔ Zasady</button>
+  <span id="hud"></span>
+</div>
+<div id="wrap">
+  <div id="title"></div>
+  <div id="hint"></div>
+  <canvas id="cv"></canvas>
+  <div id="edPanel" style="display:none;flex-direction:column;align-items:center;gap:6px;margin-top:8px;max-width:96vw">
+    <div id="edPal" style="display:flex;flex-wrap:wrap;gap:4px;justify-content:center"></div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center">
+      <span>Pędzel: <b id="edBrush"></b></span>
+      <button class="btn" onclick="edResize(-1,0)">◀▶ −</button><button class="btn" onclick="edResize(1,0)">◀▶ +</button>
+      <button class="btn" onclick="edResize(0,-1)">▲▼ −</button><button class="btn" onclick="edResize(0,1)">▲▼ +</button>
+      <button class="btn main" onclick="(() => { const m = edMap(); const n = ED.name; if (playCustom(m, n || 'Test', true)) { $('edPanel').style.display = 'none'; $('pad').style.display = ''; randomLv.map = m; } })()">▶ Testuj</button>
+      <button class="btn" onclick="edCheck()">✔ Sprawdź</button>
+      <button class="btn" onclick="edSave()">💾 Zapisz</button>
+      <button class="btn" onclick="edShare()">🔗 Udostępnij</button>
+      <button class="btn" onclick="edLoadCode()">📥 Wczytaj kod</button>
+      <button class="btn" onclick="closeEditor()">✖ Zamknij</button>
+    </div>
+  </div>
+  <div id="pad">
+    <span></span><button class="btn" data-d="0">▲</button><span></span>
+    <button class="btn" data-d="3">◀</button><button class="btn" data-d="2">▼</button><button class="btn" data-d="1">▶</button>
+    <span></span><button class="btn" data-d="4" style="font-size:16px">spacja</button><span></span>
+  </div>
+</div>
+<div class="overlay" id="ov"><div class="box" id="ovBox"></div></div>
+<div id="toast"></div>
+<script id="engineSrc">
+// ============================================================
+// UCIECZKA Z KWADRATU – zasady i solver
+//  #  ściana        .  podłoga        @  gracz         X  wyjście (może mieć kilka pól)
+//  $  skrzynia      H  ciężka skrzynia (pchniesz ją tylko z rozpędu z lodu albo gdy za Tobą jest przyczepiony klocek/galaretka)
+//  O  dziura (skrzynia ją zasypuje)  ~  krucha podłoga (po zejściu z niej zmienia się w dziurę)
+//  r g y  przyciski (trzeba na nich stać)   a b c  przełączniki (wejście przełącza drzwi R / G / Y na stałe)
+//  R G Y  drzwi – otwarte, gdy (przycisk naciśnięty) XOR (przełącznik przestawiony); nie zamkną się, gdy ktoś w nich stoi
+//  J  galaretka (przykleja się do gracza; zahaczona o przeszkodę – odrywa się)
+//  C  klocek do noszenia (spacja: podnieś / odłóż – tylko na podstawce P)
+//  I  lód (ślizgasz się do przeszkody)   1 2  teleporty (każda cyfra = para)
+//  ^ > v <  strzałki – na to pole wejdziesz tylko w tym kierunku
+//  K  klon – robi te same ruchy co Ty; musi też stanąć na wyjściu
+//  * skrzynia na przycisku r,  + gracz na przycisku r (tylko w zapisie mapy)
+// Wygrana: każde pole X zajęte przez gracza / klona / to, co gracz ma przy sobie; gracz (i klon) na wyjściu.
+// Ścieżka rozwiązania: U R D L – ruchy, u r d l – podnieś klocek z tej strony, G – odłóż klocek
+// ============================================================
+const DIRS = [[0, -1, 'U'], [1, 0, 'R'], [0, 1, 'D'], [-1, 0, 'L']];
+const ACT = 'URDLG';
+const ARROW = { '^': 0, '>': 1, 'v': 2, '<': 3 };
+const SWITCH = { a: 'R', b: 'G', c: 'Y' };
+const TOGBIT = { R: 1, G: 2, Y: 4 };
+function parseLevel(txt) {
+  const rows = txt.replace(/^\n+|\n+$/g, '').split('\n');
+  const H = rows.length, W = Math.max(...rows.map(r => r.length));
+  const tile = [], boxes = [], heavy = [], holes = [], exits = [], jelly = [], carry = [], tele = {};
+  let player = -1, clone = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let ch = rows[y][x] || '#'; const i = y * W + x;
+    if (ch === '*') { boxes.push(i); ch = 'r'; }
+    if (ch === '+') { player = i; ch = 'r'; }
+    if (ch === '@') { player = i; ch = '.'; }
+    if (ch === 'K') { clone = i; ch = '.'; }
+    if (ch === '$') { boxes.push(i); ch = '.'; }
+    if (ch === 'H') { heavy.push(i); ch = '.'; }
+    if (ch === 'J') { jelly.push(i); ch = '.'; }
+    if (ch === 'C') { carry.push(i); ch = '.'; }
+    if (ch === 'X') exits.push(i);
+    if (ch === 'O') holes.push(i);
+    if (ch === '1' || ch === '2' || ch === '3') (tele[ch] = tele[ch] || []).push(i);
+    if (ch === ' ') ch = '#';
+    tile.push(ch);
+  }
+  const partner = {};
+  for (const k in tele) if (tele[k].length === 2) { partner[tele[k][0]] = tele[k][1]; partner[tele[k][1]] = tele[k][0]; }
+  const L = { W, H, tile, exits, exit: exits[0], holes, partner };
+  const S = { player, clone, boxes: sortN(boxes), heavy: sortN(heavy), filled: [], jelly: sortN(jelly), attJ: [], carry: sortN(carry), attC: [], tog: 0, crumb: [] };
+  L.start = stick(L, S);
+  return L;
+}
+const isPlate = t => t === 'r' || t === 'g' || t === 'y';
+const isDoor = t => t === 'R' || t === 'G' || t === 'Y';
+const sortN = a => a.slice().sort((x, y) => x - y);
+function occupied(S) { const o = new Set([S.player, ...S.boxes, ...S.heavy, ...S.jelly, ...S.attJ, ...S.carry, ...S.attC]); if (S.clone >= 0) o.add(S.clone); return o; }
+function openColors(L, player, boxSet, S) {
+  const occ = S ? occupied(S) : new Set([player, ...boxSet]);
+  const pressed = new Set();
+  L.tile.forEach((t, i) => { if (isPlate(t) && occ.has(i)) pressed.add(t.toUpperCase()); });
+  const tog = S ? S.tog : 0, open = new Set();
+  for (const c of ['R', 'G', 'Y']) if (pressed.has(c) !== !!(tog & TOGBIT[c])) open.add(c);
+  return open;
+}
+const near = (W, a, b) => Math.abs(a % W - b % W) + Math.abs(((a / W) | 0) - ((b / W) | 0)) === 1;
+// galaretki dotykające gracza albo przyklejonej galaretki przyklejają się
+function stick(L, S) {
+  let free = S.jelly.slice(), att = S.attJ.slice(), changed = true;
+  while (changed) {
+    changed = false;
+    for (const j of free) if (near(L.W, j, S.player) || att.some(a => near(L.W, a, j))) { att.push(j); free = free.filter(x => x !== j); changed = true; break; }
+  }
+  if (att.length === S.attJ.length) return S;
+  return { ...S, jelly: sortN(free), attJ: sortN(att) };
+}
+// ---------- jeden krok (gracza z tym, co ma przy sobie) ----------
+// zwraca { S, moved, teleported, slid } albo null; `sliding` – ruch z rozpędu (lód)
+function subStep(L, S, d, sliding) {
+  const [dx, dy] = DIRS[d], W = L.W;
+  const shift = i => { const x = i % W + dx, y = ((i / W) | 0) + dy; return x < 0 || y < 0 || x >= W || y >= L.H ? -1 : y * W + x; };
+  const boxSet = new Set(S.boxes), heavySet = new Set(S.heavy), filled = new Set(S.filled), crumb = new Set(S.crumb);
+  const freeSet = new Set([...S.jelly, ...S.carry]); if (S.clone >= 0) freeSet.add(S.clone);
+  const open = openColors(L, null, null, S);
+  const isHole = i => (L.tile[i] === 'O' || crumb.has(i)) && !filled.has(i);
+  let jm = S.attJ.slice(), torn = [];
+  const movers = () => [S.player, ...S.attC, ...jm];
+  const blockedFor = (i, mset) => {
+    if (i < 0) return true;
+    const t = L.tile[i];
+    if (t === '#' || isHole(i)) return true;
+    if (isDoor(t) && !open.has(t) && !mset.has(i)) return true;
+    if (t in ARROW && ARROW[t] !== d) return true;
+    return false;
+  };
+  for (let changed = true; changed;) {
+    changed = false;
+    const mset = new Set(movers());
+    for (const j of jm) {
+      const t = shift(j);
+      if (mset.has(t)) continue;
+      if (blockedFor(t, mset) || freeSet.has(t) || torn.includes(t) || boxSet.has(t) || heavySet.has(t)) { jm = jm.filter(x => x !== j); torn.push(j); changed = true; break; }
+    }
+  }
+  const group = movers(), gset = new Set(group), targets = group.map(shift);
+  if (targets.some(t => t < 0)) return null;
+  const tset = new Set(targets);
+  let pushed = false, fell = false, boxes = boxSet, heavy = heavySet, pushedTo = -1, pushedKind = '';
+  for (let k = 0; k < group.length; k++) {
+    const t = targets[k];
+    if (gset.has(t)) continue;
+    if (blockedFor(t, gset) || freeSet.has(t) || torn.includes(t)) return null;
+    const isB = boxSet.has(t), isH = heavySet.has(t);
+    if (isB || isH) {
+      if (k !== 0) return null;                            // pchać może tylko gracz
+      if (isB && sliding) return null;                     // ślizgając się, na zwykłej skrzyni się zatrzymujesz
+      if (isH && !sliding) {                               // ciężką trzeba pchać z rozpędu albo z pomocnikiem za plecami
+        const behind = S.player - (dx + dy * W);
+        if (![...S.attJ, ...S.attC].includes(behind)) return null;
+      }
+      const b = shift(t);
+      if (b < 0 || boxSet.has(b) || heavySet.has(b) || freeSet.has(b) || tset.has(b) || torn.includes(b)) return null;
+      const bt = L.tile[b];
+      if (bt === '#' || (isDoor(bt) && !open.has(bt)) || (bt in ARROW && ARROW[bt] !== d)) return null;
+      if (isB) { boxes = new Set(boxSet); boxes.delete(t); } else { heavy = new Set(heavySet); heavy.delete(t); }
+      if (isHole(b)) { filled.add(b); fell = true; } else { (isB ? boxes : heavy).add(b); pushedTo = b; pushedKind = isB ? 'b' : 'h'; }
+      pushed = true;
+    }
+  }
+  const nC = S.attC.length;
+  let N = { ...S, player: targets[0], boxes: sortN([...boxes]), heavy: sortN([...heavy]), filled: sortN([...filled]), jelly: sortN([...S.jelly, ...torn, ...targets.slice(1 + nC)]), attJ: [],
+    carry: S.carry, attC: sortN(targets.slice(1, 1 + nC)) };
+  // krucha podłoga: pole, z którego zszedłeś, zapada się
+  if (L.tile[S.player] === '~' && !crumb.has(S.player)) N.crumb = sortN([...crumb, S.player]);
+  // pchnięta skrzynia jedzie po lodzie / wpada do teleportu
+  if (pushedTo >= 0) N = boxAfter(L, N, pushedTo, pushedKind, d);
+  N = stick(L, N);
+  N.pushed = pushed; N.fell = fell; N.torn = torn.filter(j => N.jelly.includes(j)).length;
+  // teleport gracza (z tym, co trzyma)
+  let teleported = false;
+  const pt = L.partner[N.player];
+  if (pt !== undefined) {
+    const off = pt - N.player, occ = occupied({ ...N, player: -5 });
+    const att = [...N.attC, ...N.attJ].map(x => x + off);
+    const ok = !occ.has(pt) && N.attC.every(c => { const t = c + off; return t >= 0 && t < L.tile.length && L.tile[t] !== '#' && !isHole(t) && (!occ.has(t) || N.attC.includes(t) || N.attJ.includes(t)); });
+    if (ok) {
+      const jOk = N.attJ.filter(j => { const t = j + off; return t >= 0 && t < L.tile.length && L.tile[t] !== '#' && !isHole(t) && !occ.has(t); });
+      const jTorn = N.attJ.filter(j => !jOk.includes(j));
+      N = stick(L, { ...N, player: pt, attC: sortN(N.attC.map(c => c + off)), attJ: [], jelly: sortN([...N.jelly, ...jTorn, ...jOk.map(j => j + off)]) });
+      N.pushed = pushed; N.fell = fell; N.torn = jTorn.length; teleported = true;
+    }
+  }
+  return { S: toggles(L, S, N), teleported };
+}
+// skrzynia po pchnięciu: ślizga się po lodzie, wpada do dziury, przechodzi teleportem
+function boxAfter(L, N, pos, kind, d) {
+  const W = L.W, [dx, dy] = DIRS[d];
+  let boxes = new Set(N.boxes), heavy = new Set(N.heavy), filled = new Set(N.filled), crumb = new Set(N.crumb);
+  const set = kind === 'b' ? boxes : heavy;
+  const isHole = i => (L.tile[i] === 'O' || crumb.has(i)) && !filled.has(i);
+  const open = openColors(L, null, null, N);
+  for (let guard = 0; guard < 60; guard++) {
+    const pt = L.partner[pos];
+    if (pt !== undefined) {                                   // teleport
+      const occ = occupied(N);
+      if (!occ.has(pt)) { set.delete(pos); set.add(pt); pos = pt; }
+      break;
+    }
+    if (L.tile[pos] !== 'I') break;
+    const x = pos % W + dx, y = ((pos / W) | 0) + dy; if (x < 0 || y < 0 || x >= W || y >= L.H) break;
+    const n = y * W + x, t = L.tile[n];
+    const occ = occupied({ ...N, boxes: [...boxes], heavy: [...heavy] });
+    if (t === '#' || occ.has(n) || (isDoor(t) && !open.has(t)) || (t in ARROW && ARROW[t] !== d)) break;
+    set.delete(pos);
+    if (isHole(n)) { filled.add(n); N.fell = true; break; }
+    set.add(n); pos = n;
+  }
+  return { ...N, boxes: sortN([...boxes]), heavy: sortN([...heavy]), filled: sortN([...filled]) };
+}
+// przełączniki: wejście czegokolwiek na przełącznik przestawia drzwi jego koloru
+function toggles(L, A, B) {
+  const before = occupied(A), after = occupied(B);
+  let tog = B.tog;
+  L.tile.forEach((t, i) => { if (t in SWITCH && after.has(i) && !before.has(i)) tog ^= TOGBIT[SWITCH[t]]; });
+  return tog === B.tog ? B : { ...B, tog };
+}
+// klon: robi ten sam ruch (sam, bez przyczepionych rzeczy); zablokowany – stoi
+function cloneStep(L, S, d) {
+  if (S.clone < 0) return S;
+  let C = S;
+  for (let guard = 0; guard < 40; guard++) {
+    const fake = { ...C, player: C.clone, clone: -1, attJ: [], attC: [], jelly: [...C.jelly, ...C.attJ], carry: [...C.carry, ...C.attC] };
+    const fakeBlock = { ...fake, jelly: [...fake.jelly], carry: [...fake.carry, C.player] };   // gracz blokuje klona
+    const r = subStep(L, fakeBlock, d, guard > 0);
+    if (!r) break;
+    const R = r.S;
+    C = { ...C, clone: R.player, boxes: R.boxes, heavy: R.heavy, filled: R.filled, crumb: R.crumb, tog: R.tog };
+    if (r.teleported || L.tile[C.clone] !== 'I') break;
+  }
+  return C;
+}
+// akcja: 0–3 ruch, 4 = podnieś/odłóż; zwraca nowy stan albo null
+function step(L, S, d, facing) {
+  if (d === 4) return grab(L, S, facing);
+  let r = subStep(L, S, d, false), N, slid = 0, flags = {};
+  if (r) {
+    N = r.S; flags = { pushed: N.pushed, fell: N.fell, torn: N.torn };
+    // lód: ślizgasz się dalej, aż coś Cię zatrzyma
+    while (!r.teleported && L.tile[N.player] === 'I' && slid < 40) {
+      const r2 = subStep(L, N, d, true); if (!r2) break;
+      r = r2; N = r2.S; slid++;
+      flags.pushed = flags.pushed || N.pushed; flags.fell = flags.fell || N.fell; flags.torn = (flags.torn || 0) + (N.torn || 0);
+    }
+  } else N = S;
+  const M = cloneStep(L, N, d);
+  if (!r && M.clone === S.clone) return null;
+  const out = stick(L, M);
+  return Object.assign({ ...out }, flags, { slid, teleported: r ? r.teleported : false });
+}
+// spacja: odłóż (tylko na podstawce) albo podnieś klocek stojący obok (najpierw ten, w którego stronę patrzysz)
+function grab(L, S, facing) {
+  if (S.attC.length) {
+    const c = S.attC[0];
+    if (L.tile[c] !== 'P') return null;
+    return { ...S, carry: sortN([...S.carry, c]), attC: [], grabbed: 'drop' };
+  }
+  const W = L.W, px = S.player % W, py = (S.player / W) | 0;
+  const order = facing != null && facing >= 0 ? [facing, 0, 1, 2, 3] : [0, 1, 2, 3];
+  for (const d of order) {
+    const x = px + DIRS[d][0], y = py + DIRS[d][1], i = y * W + x;
+    if (S.carry.includes(i)) return { ...S, carry: S.carry.filter(c => c !== i), attC: [i], grabbed: 'take' };
+  }
+  return null;
+}
+const key = S => S.player + '|' + S.clone + '|' + S.boxes.join(',') + '|' + S.heavy.join(',') + '|' + S.filled.join(',') + '|' + S.jelly.join(',') + '|' + S.attJ.join(',') + '|' + S.carry.join(',') + '|' + S.attC.join(',') + '|' + S.tog + '|' + S.crumb.join(',');
+function won(L, S) {
+  if (!L.exits.includes(S.player)) return false;
+  if (S.clone >= 0 && !L.exits.includes(S.clone)) return false;
+  const occ = new Set([S.player, ...S.attJ, ...S.attC]); if (S.clone >= 0) occ.add(S.clone);
+  return L.exits.every(e => occ.has(e));
+}
+const hasGrab = L => L.tile.includes('P') || L.start.carry.length > 0;
+// BFS – najkrótsze rozwiązanie (spacja liczy się jako ruch)
+function solve(L, limit = 3000000) {
+  const start = L.start, seen = new Set([key(start)]), parent = new Map();
+  const acts = hasGrab(L) ? 5 : 4;
+  let frontier = [start], depth = 0;
+  while (frontier.length) {
+    const next = [];
+    for (const S of frontier) {
+      if (won(L, S)) {
+        const path = []; let k = key(S);
+        while (parent.has(k)) { const [pk, d, g] = parent.get(k); path.push(g || ACT[d]); k = pk; }
+        return { moves: depth, path: path.reverse().join(''), states: seen.size };
+      }
+      for (let d = 0; d < acts; d++) {
+        if (d === 4) {
+          for (const f of [0, 1, 2, 3]) {
+            const N = grab(L, S, f); if (!N) continue;
+            const k = key(N); if (seen.has(k)) continue;
+            seen.add(k); parent.set(k, [key(S), 4, N.grabbed === 'drop' ? 'G' : 'urdl'[f]]); next.push(N);
+            if (N.grabbed === 'drop') break;
+          }
+          continue;
+        }
+        const N = step(L, S, d); if (!N) continue;
+        const k = key(N); if (seen.has(k)) continue;
+        seen.add(k); parent.set(k, [key(S), d]); next.push(N);
+        if (seen.size > limit) return null;
+      }
+    }
+    frontier = next; depth++;
+  }
+  return { moves: -1, states: seen.size };
+}
+if (typeof module !== 'undefined') module.exports = { parseLevel, step, grab, solve, won, openColors, DIRS, ACT, key, occupied };
+
+// generator poziomów: losuje pokoje i wybiera te, które wymagają najwięcej myślenia
+const E = { parseLevel, solve, step, grab };
+function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function gen(seed, o) {
+  const R = rng(seed), ri = n => Math.floor(R() * n);
+  const W = o.W, H = o.H, g = [];
+  for (let y = 0; y < H; y++) { g.push([]); for (let x = 0; x < W; x++) g[y].push(x === 0 || y === 0 || x === W - 1 || y === H - 1 ? '#' : '.'); }
+  // ściany wewnętrzne
+  for (let k = 0; k < o.walls; k++) {
+    let x = 1 + ri(W - 2), y = 1 + ri(H - 2); const len = 1 + ri(3), d = ri(2);
+    for (let j = 0; j < len; j++) { if (x > 0 && y > 0 && x < W - 1 && y < H - 1) g[y][x] = '#'; if (d) x++; else y++; }
+  }
+  // komora wyjścia przy krawędzi: X, wokół ściany, jedne drzwi (ew. dwie pary drzwi po kolei)
+  const colors = ['R', 'G', 'Y'].slice(0, o.colors);
+  const side = ri(4);
+  let ex, ey, dx, dy;                       // dx,dy – kierunek do środka
+  if (side === 0) { ex = 1 + ri(W - 2); ey = 1; dx = 0; dy = 1; }
+  if (side === 1) { ex = 1 + ri(W - 2); ey = H - 2; dx = 0; dy = -1; }
+  if (side === 2) { ex = 1; ey = 1 + ri(H - 2); dx = 1; dy = 0; }
+  if (side === 3) { ex = W - 2; ey = 1 + ri(H - 2); dx = -1; dy = 0; }
+  const chain = [[ex, ey]]; for (let k = 1; k <= o.chain + (o.exit2 ? 1 : 0); k++) chain.push([ex + dx * k, ey + dy * k]);
+  for (const [cx, cy] of chain) { if (cx < 1 || cy < 1 || cx > W - 2 || cy > H - 2) return null;
+    for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const qx = cx + ax, qy = cy + ay; if (!chain.some(c => c[0] === qx && c[1] === qy) && qx > 0 && qy > 0 && qx < W - 1 && qy < H - 1) g[qy][qx] = '#'; } }
+  g[ey][ex] = 'X'; if (o.exit2) g[chain[1][1]][chain[1][0]] = 'X';
+  // drzwi: kolejne komórki łańcucha (od środka) + wyjście z łańcucha
+  const last = chain[chain.length - 1], outX = last[0] + dx, outY = last[1] + dy;
+  if (outX < 1 || outY < 1 || outX > W - 2 || outY > H - 2) return null;
+  g[outY][outX] = '.';
+  const doorCells = chain.slice(o.exit2 ? 2 : 1).reverse();          // pierwsza od środka
+  doorCells.forEach((c, k) => g[c[1]][c[0]] = colors[k % colors.length]);
+  if (!doorCells.length && !o.exit2) return null;
+  const free = () => { for (let t = 0; t < 200; t++) { const x = 1 + ri(W - 2), y = 1 + ri(H - 2); if (g[y][x] === '.' && !(Math.abs(x - outX) + Math.abs(y - outY) < 2)) return [x, y]; } return null; };
+  const used = new Set(doorCells.map(c => c[0] + ',' + c[1]).map(s => s)).size;
+  for (const c of [...new Set(doorCells.map(c => g[c[1]][c[0]]))]) { const p = free(); if (!p) return null; g[p[1]][p[0]] = R() < (o.switches || 0) ? { R: 'a', G: 'b', Y: 'c' }[c] : c.toLowerCase(); }
+  // lód: prostokątne tafle
+  for (let k = 0; k < (o.ice || 0); k++) { const w = 2 + ri(3), h = 2 + ri(2), x0 = 1 + ri(W - 2), y0 = 1 + ri(H - 2);
+    for (let y = y0; y < y0 + h && y < H - 1; y++) for (let x = x0; x < x0 + w && x < W - 1; x++) if (g[y][x] === '.') g[y][x] = 'I'; }
+  // krucha podłoga
+  for (let k = 0; k < (o.crumble || 0); k++) { const x0 = 1 + ri(W - 2), y0 = 1 + ri(H - 2), len = 2 + ri(3), dv = ri(2);
+    for (let j = 0; j < len; j++) { const x = x0 + (dv ? 0 : j), y = y0 + (dv ? j : 0); if (x < W - 1 && y < H - 1 && g[y][x] === '.') g[y][x] = '~'; } }
+  // strzałki
+  for (let k = 0; k < (o.arrows || 0); k++) { const p = free(); if (!p) return null; g[p[1]][p[0]] = '^>v<'[ri(4)]; }
+  // teleporty (pary)
+  for (let k = 0; k < (o.tele || 0); k++) { const a = free(); if (!a) return null; g[a[1]][a[0]] = String(k + 1); const b = free(); if (!b) return null; g[b[1]][b[0]] = String(k + 1); }
+  // dziury: kawałek „rzeki”
+  if (o.holes) {
+    const vert = ri(2); const at = vert ? 2 + ri(W - 4) : 2 + ri(H - 4);
+    for (let k = 1; k < (vert ? H - 1 : W - 1); k++) { const x = vert ? at : k, y = vert ? k : at; if (g[y][x] === '.' && R() < o.holes) g[y][x] = 'O'; }
+  }
+  for (let k = 0; k < o.boxes; k++) { const p = free(); if (!p) return null; g[p[1]][p[0]] = k < (o.heavy || 0) ? 'H' : '$'; }
+  if (o.clone) { const p = free(); if (!p) return null; g[p[1]][p[0]] = 'K'; const q = free(); if (!q) return null; g[q[1]][q[0]] = 'X'; }
+  for (let k = 0; k < (o.jelly || 0); k++) { const p = free(); if (!p) return null; g[p[1]][p[0]] = 'J'; }
+  for (let k = 0; k < (o.carry || 0); k++) { const p = free(); if (!p) return null; g[p[1]][p[0]] = 'C'; }
+  for (let k = 0; k < (o.pads || 0); k++) { const p = free(); if (!p) return null; g[p[1]][p[0]] = 'P'; }
+  const p = free(); if (!p) return null; g[p[1]][p[0]] = '@';
+  return g.map(r => r.join('')).join('\n');
+}
+// ocena: ile pchnięć, zmian kierunku, rozmiar przeszukania
+function rate(map) {
+  const L = E.parseLevel(map), r = E.solve(L, 400000);
+  if (!r || r.moves < 0) return null;
+  let S = L.start, pushes = 0, turns = 0, lastPushDir = null;
+  let grabs = 0;
+  for (const ch of r.path) {
+    const d = 'URDL'.indexOf(ch);
+    if (d < 0) { S = E.grab(L, S, 'urdl'.indexOf(ch)); grabs++; continue; }
+    const N = E.step(L, S, d); if (N.pushed) { pushes++; if (lastPushDir !== null && lastPushDir !== d) turns++; lastPushDir = d; } S = N;
+  }
+  turns += grabs * 2;
+  return { moves: r.moves, pushes, turns, states: r.states, path: r.path, score: pushes * 2 + turns * 4 + r.moves * 0.5 + Math.log2(r.states) * 2 };
+}
+
+</script>
+<script>
+const LEVELS = [{"name":"Pierwszy przycisk","hint":"Wepchnij skrzynię na czerwony przycisk – drzwi się otworzą. Potem idź do gwiazdki.","map":"\n#########\n#.......#\n#.@.$.r.#\n#.......#\n####R####\n#...X...#\n#########","ch":1,"par":7},
+{"name":"Dziura","hint":"Skrzynia wepchnięta do dziury zasypuje ją – wtedy można po niej przejść.","map":"\n#########\n#@......#\n#..$....#\n#.......#\n###O#####\n#.......#\n#.....X.#\n#########","ch":1,"par":10},
+{"name":"Drzwi się zamkną","hint":"Gdy zejdziesz z przycisku, drzwi się zamkną. Ktoś musi na nim zostać – skrzynia.","map":"\n##########\n#@.......#\n#.$..#####\n#....R..X#\n#.r..#####\n##########","ch":1,"par":9},
+{"name":"Rozgrzewka","hint":"","map":"\n########\n#....@.#\n#.$$..##\n###....#\n#XR.#r.#\n###..###\n########","ch":1,"par":21},
+{"name":"Zakręt","hint":"","map":"\n########\n#r@.#X##\n#...#R##\n#..$..##\n#.$...##\n#.#....#\n########","ch":1,"par":21},
+{"name":"Ciasno","hint":"","map":"\n########\n#...r..#\n#.$#..$#\n#..#@..#\n#..#.###\n#.##.RX#\n########","ch":1,"par":32},
+{"name":"Fosa","hint":"","map":"\n#########\n###...O##\n##r###O.#\n#.......#\n#..@#.O.#\n#R#.#.$$#\n#X#...#.#\n#########","ch":1,"par":38},
+{"name":"Wyspy","hint":"","map":"\n#########\n#...$.@.#\n##.#....#\n##.##O..#\n#....O$.#\n###.##..#\n#XR.###r#\n#########","ch":1,"par":38},
+{"name":"Most","hint":"","map":"\n#########\n#.#.$...#\n#..$...##\n#...#.O##\n#...#.#r#\n#R#...@.#\n#X###...#\n#########","ch":1,"par":38},
+{"name":"Dwa zamki","hint":"","map":"\n#########\n#....$#.#\n#.$.@...#\n####.$..#\n##.g..#R#\n##.r..#G#\n##....#X#\n#########","ch":1,"par":35},
+{"name":"Klucz do klucza","hint":"","map":"\n#########\n#..$..#X#\n###...#G#\n#....##R#\n#g$..#..#\n#@##.$.##\n##r.....#\n#########","ch":1,"par":38},
+{"name":"Kolejność","hint":"","map":"\n#########\n#.....###\n#.$#...##\n#..@...##\n#R#gr..##\n#G#$$...#\n#X#.#..##\n#########","ch":1,"par":35},
+{"name":"Bagno","hint":"","map":"\n##########\n#.....#O.#\n#..$$.#O##\n#.$...#..#\n#@.#r..O.#\n#.....#R##\n##g.#.#G##\n#.....#X##\n##########","ch":1,"par":35},
+{"name":"Szyfr","hint":"","map":"\n##########\n#......r.#\n#..@.##O.#\n#.......g#\n#..$.#####\n#...#.RGX#\n##.$..####\n##.$...###\n##########","ch":1,"par":48},
+{"name":"Podwójne dno","hint":"","map":"\n##########\n#.#..O#..#\n#.#...$.##\n###.$..@r#\n##..###..#\n##R#.O$.g#\n##G#....##\n##X#.....#\n##########","ch":1,"par":49},
+{"name":"Trzy bramy","hint":"","map":"\n###########\n#..#..#.#.#\n#.....r@###\n##......g##\n##R#..$...#\n##G#.#..$y#\n##Y#.$.#O.#\n##X#.$.#..#\n###########","ch":1,"par":38},
+{"name":"Śluza","hint":"","map":"\n###########\n#$..O.#####\n##.$..RGYX#\n##..#.#####\n##..O..r.##\n#@$.....###\n#g$....####\n#y#.O###.##\n###########","ch":1,"par":39},
+{"name":"Skarbiec","hint":"","map":"\n###########\n#XYGR....##\n#####..$..#\n###.O$.##.#\n#..@y.$..##\n##........#\n#..#.##.g.#\n#$.#Or...##\n###########","ch":1,"par":57},
+{"name":"Labirynt","hint":"","map":"\n############\n##X#..ry..@#\n##Y#.O.OO.O#\n##G#.$..$#.#\n##R#..g..###\n#.....$.$#.#\n#.#......###\n#.#...###..#\n#.###.##...#\n############","ch":1,"par":46},
+{"name":"Twierdza","hint":"","map":"\n############\n#..r...y...#\n#...#####..#\n#...#......#\n#.#$..$#...#\n#R#....#$@.#\n#G#g..$..###\n#Y####.OO..#\n#X#..#....##\n############","ch":1,"par":45},
+{"name":"Ostatnia komnata","hint":"","map":"\n############\n#.$#......##\n#.........##\n#.....yg..##\n#$.$.#.@...#\n#..#.#..#R##\n#r#...#.#G##\n###O.$.O#Y##\n#.......#X##\n############","ch":1,"par":50},
+{"name":"Galaretka","hint":"Galaretka przykleja się z tej strony, z której ją dotkniesz, a o ścianę się odrywa. Wyjście jest pionowe – przyklej ją od góry albo od dołu.","map":"\n###########\n#.........#\n#@..J.....#\n#.........#\n#.........#\n#####.#####\n#####X#####\n#####X#####\n###########","ch":2,"par":9},
+{"name":"Klocek do noszenia","hint":"Stań obok fioletowego klocka i naciśnij spację. Wyjście ma 2 pola – wejdź na nie razem z klockiem.","map":"\n###########\n#.........#\n#.@.......#\n#.....C...#\n#.........#\n#######...#\n#XX.......#\n###########","ch":2,"par":16},
+{"name":"Podstawka","hint":"Klocek da się podnieść tylko z jednej strony. Odłóż go na podstawce ⤓ i chwyć z innej.","map":"\n############\n#C.........#\n###........#\n#@.....P...#\n#..........#\n#########.##\n#########X##\n#########X##\n############","ch":2,"par":23},
+{"name":"Lepki zaułek","hint":"","map":"\n#########\n#X##.#..#\n#X#J...##\n#.###..##\n#.$....##\n#..@....#\n#.###...#\n#########","ch":2,"par":27},
+{"name":"Galaretowy most","hint":"","map":"\n#########\n#.......#\n#...##..#\n#...##..#\n#.###...#\n#X#...$.#\n#X#.J..@#\n#########","ch":2,"par":40},
+{"name":"Przeprowadzka","hint":"","map":"\n#########\n#.#.....#\n#$...#P.#\n#P.@.#..#\n#C#..#..#\n##...#X##\n##...#X##\n#########","ch":2,"par":23},
+{"name":"Na dwie ręce","hint":"","map":"\n#########\n#...P..##\n#......##\n#.#....##\n#.#.@...#\n#P#.$#X##\n#.C..#X##\n#########","ch":2,"par":23},
+{"name":"Lepka śluza","hint":"","map":"\n##########\n#........#\n#....J.$.#\n#....##..#\n####..##.#\n#.#..$O#R#\n#.....O#X#\n#..r.@##X#\n##########","ch":2,"par":51},
+{"name":"Strażnik galaretki","hint":"","map":"\n##########\n#..O....##\n#.#...$@J#\n#.#r#$#.##\n#........#\n####...###\n#XXR.....#\n#####....#\n##########","ch":2,"par":38},
+{"name":"Magazyn","hint":"","map":"\n##########\n#.###..###\n#....#.P.#\n#..@...$.#\n#CP#.#..$#\n#....#R#.#\n#..###X#.#\n#...r#X###\n##########","ch":2,"par":44},
+{"name":"Ciężki bagaż","hint":"","map":"\n##########\n#..$...@.#\n#.#.....P#\n#.##...$.#\n#.....P..#\n#.##.###R#\n#..#...#X#\n#r##.C.#X#\n##########","ch":2,"par":57},
+{"name":"Kolorowy korytarz","hint":"","map":"\n###########\n#r.####..##\n#.....C...#\n#...J.....#\n#g##.$.$#R#\n#..##O#O#G#\n#..#P#.P#X#\n#@......#X#\n###########","ch":2,"par":73},
+{"name":"Bliźniacze bramy","hint":"","map":"\n###########\n#####.....#\n#XXGR.....#\n######OJ..#\n#..Pr$O...#\n#....#P$#.#\n#..##...#.#\n#..@..OgC##\n###########","ch":2,"par":92},
+{"name":"Wielka przeprowadzka","hint":"","map":"\n###########\n#.#.J$....#\n#####.$#..#\n#XXGR...rP#\n########..#\n#....###..#\n#.P#.#g...#\n#...J.$#@##\n#.C.#.....#\n###########","ch":2,"par":94},
+{"name":"Finał","hint":"","map":"\n###########\n#.J#X#...$#\n#.O#X##.J.#\n#.##G###.P#\n#.##R#....#\n##...#...$#\n##.....$###\n##.....C.P#\n#.g@..#r..#\n###########","ch":2,"par":74},
+{"name":"Lód","hint":"Na lodzie ślizgasz się, aż w coś uderzysz.","map":"\n###########\n#@.......X#\n#.IIIII...#\n#.IIIII...#\n#.$.......#\n###########","ch":3,"par":5},
+{"name":"Ślizgawka","hint":"Zatrzymać się na lodzie możesz tylko na przeszkodzie.","map":"\n###########\n#@.IIIII..#\n#..IIIII..#\n#..II#II..#\n#..IIIII..#\n######.####\n######X####\n###########","ch":3,"par":7},
+{"name":"Teleport","hint":"Wejdź w wir – wyjdziesz drugim takim samym.","map":"\n############\n#@...#.....#\n#....#..X..#\n#.1..#.....#\n#....#..1..#\n############","ch":3,"par":5},
+{"name":"Skrzynia przez teleport","hint":"Skrzynię też można przepchnąć przez teleport.","map":"\n#############\n#@...#..2...#\n#.$..#......#\n#.1..#..1.r.#\n#....###R####\n#.2..#......#\n#....#..X...#\n#############","ch":3,"par":18},
+{"name":"Zamarznięte jezioro","hint":"","map":"\n#########\n#..$..@.#\n#..IIII.#\n##rIIII.#\n#..I#II.#\n##.$..#R#\n#.##II#X#\n#########","ch":3,"par":28},
+{"name":"Lodowisko","hint":"","map":"\n#########\n#XR...@.#\n###.....#\n#...#...#\n#.II$..##\n#.II..$##\n#.#r.#.I#\n#########","ch":3,"par":26},
+{"name":"Portal","hint":"","map":"\n##########\n#r..#X#..#\n#..$#R#.##\n#.......##\n#.#..#.@.#\n#O#..$.#I#\n#..1.1.#I#\n##########","ch":3,"par":49},
+{"name":"Skok przez ścianę","hint":"","map":"\n##########\n#......1.#\n#....$.II#\n#OOO.1#II#\n#.#@$...##\n#r#...#R##\n#.##..#X##\n##########","ch":3,"par":46},
+{"name":"Lodowy portal","hint":"","map":"\n##########\n#..1$#1II#\n#.$O.#.II#\n#......###\n#.#.#.2Ir#\n#.#.#J@I##\n####.2####\n#XXR..##.#\n##########","ch":3,"par":60},
+{"name":"Zamieć","hint":"","map":"\n##########\n#...O#X#.#\n#...1#X#.#\n#2II.#R###\n#$II1..II#\n#@Ir#J.II#\n#..##$2#.#\n#...#..###\n##########","ch":3,"par":52},
+{"name":"Przełącznik","hint":"Wejście na przełącznik na stałe otwiera drzwi – nie trzeba na nim stać.","map":"\n###########\n#@....a...#\n#.........#\n####R######\n#....X....#\n###########","ch":4,"par":11},
+{"name":"Przełącz dwa razy","hint":"Każde wejście na przełącznik przestawia drzwi – otwarte znów się zamkną.","map":"\n###########\n#@..a..b..#\n#.........#\n####R######\n#.........#\n####G######\n#....X....#\n###########","ch":4,"par":15},
+{"name":"Strzałki","hint":"Na pole ze strzałką wejdziesz tylko w jej kierunku.","map":"\n###########\n#@..>.....#\n#.###v###.#\n#...#.#...#\n#.###<###.#\n#.........#\n#####X#####\n###########","ch":4,"par":9},
+{"name":"Krucha podłoga","hint":"Po kruchej podłodze przejdziesz tylko raz – potem zostaje dziura.","map":"\n###########\n#@.~~~~...#\n#..~~~~.$.#\n#.........#\n####O######\n#....X....#\n###########","ch":4,"par":20},
+{"name":"Dźwignia","hint":"","map":"\n#########\n#.@$....#\n#..##...#\n###.##..#\n#XR....$#\n###.....#\n######.a#\n#########","ch":4,"par":16},
+{"name":"Jednokierunkowo","hint":"","map":"\n#########\n#..####X#\n#.....#R#\n#.$.....#\n#a...$..#\n#....#@##\n###.....#\n#########","ch":4,"par":13},
+{"name":"Kruchy most","hint":"","map":"\n##########\n#..@###.r#\n#O.bOO$$.#\n#........#\n#R#v~.v#v#\n#G##~>.~.#\n#X##~..#.#\n##########","ch":4,"par":35},
+{"name":"Zwrotnica","hint":"","map":"\n##########\n#X#~g>..##\n#G#..#####\n#R#<...v.#\n#.#.$.$..#\n#...#....#\n#@.r###<.#\n##########","ch":4,"par":43},
+{"name":"Pułapka","hint":"","map":"\n###########\n#.###X#v..#\n#.#.#G#b.##\n###.#R#@..#\n##.<O...r.#\n##..$IIII##\n#^.$$III###\n#....~.####\n###########","ch":4,"par":38},
+{"name":"Rozjazd","hint":"","map":"\n###########\n#..#@....g#\n#.$......##\n#.$#.#.II##\n#<.~.a.II##\n#O#R#..II##\n###G#$v#..#\n#>#X####~~#\n###########","ch":4,"par":56},
+{"name":"Ciężka skrzynia","hint":"Ciężkiej skrzyni ⚓ nie pchniesz normalnie – rozpędź się na lodzie.","map":"\n###########\n#@..IIIHO.#\n#########.#\n#X........#\n###########","ch":5,"par":15},
+{"name":"Ciężka z pomocą","hint":"Albo weź pomocnika: przyklejona galaretka za plecami pcha razem z Tobą.","map":"\n###########\n#@...J....#\n#.........#\n######H####\n######O.X.#\n###########","ch":5,"par":10},
+{"name":"Klon","hint":"Klon powtarza Twoje ruchy. Oboje musicie stanąć na gwiazdkach.","map":"\n##########\n#@...#K.##\n#....#..##\n#....#..##\n#..X.#.X##\n##########","ch":5,"par":5},
+{"name":"Rozpęd","hint":"","map":"\n##########\n##r....###\n##...$I#I#\n##...HI###\n#...##II##\n#OJO.#.###\n#..@...RX#\n##########","ch":5,"par":65},
+{"name":"Kotwica","hint":"","map":"\n##########\n#........#\n#...H#@.r#\n#....O..I#\n#.#...J###\n#R#.#$.###\n#X#.#III.#\n##########","ch":5,"par":69},
+{"name":"Bliźniak","hint":"","map":"\n##########\n#.#...X@K#\n##...$.###\n##.###.###\n#......RX#\n#r...#.###\n#.#..#..##\n##########","ch":5,"par":24},
+{"name":"Lustro","hint":"","map":"\n##########\n#.r....###\n#....#...#\n#....#####\n#..K.#...#\n#.@.$..#R#\n###..X.#X#\n##########","ch":5,"par":27},
+{"name":"Duet","hint":"","map":"\n###########\n#.##X#.##1#\n#..#R#X#.##\n#......#.r#\n#.KH....1##\n#.@....III#\n#...#$#III#\n#......#II#\n###########","ch":5,"par":24},
+{"name":"Wielki finał","hint":"","map":"\n###########\n#...###X#.#\n#..$..#R#r#\n#....1..#.#\n#X....1...#\n##.H..#K#.#\n###...OI###\n#.#..@.####\n###########","ch":5,"par":38}];
+if (typeof module !== "undefined") module.exports = LEVELS;
+
+const $ = id => document.getElementById(id);
+const cv = $('cv'); let ctx = cv.getContext('2d');
+let L = null, S = null, hist = [], moves = 0, cur = 0, randomLv = null, done = false;
+let progress = {}; try { progress = JSON.parse(localStorage.getItem('kwadratProgress') || '{}'); } catch (e) {}
+const saveProgress = () => { try { localStorage.setItem('kwadratProgress', JSON.stringify(progress)); } catch (e) {} };
+function toast(t, ms = 2400) { const e = $('toast'); e.innerHTML = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', ms); }
+
+// ---------- wczytanie poziomu ----------
+function loadLevel(i, rnd) {
+  randomLv = rnd || null;
+  if (!rnd) { cur = i; try { localStorage.setItem('kwadratCur', i); } catch (e) {} }
+  const def = rnd || LEVELS[i];
+  L = parseLevel(def.map); L.par = def.par; L.name = def.name; L.hintText = def.hint || '';
+  clearTimeout(winTimer); S = { ...L.start }; hist = []; moves = 0; done = false; anim = null; hintPath = null; queue = [];
+  t0 = 0; tEnd = 0; replaying = false;
+  $('title').textContent = !rnd ? `Poziom ${i + 1}: ${def.name}` : rnd.kind === 'daily' ? `📅 Wyzwanie dnia – ${rnd.day}` : rnd.kind === 'custom' ? `🛠 ${rnd.name || 'Własny poziom'}` : `🎲 Losowy poziom (${rnd.tierName})`;
+  $('hint').textContent = L.hintText;
+  $('ov').style.display = 'none';
+  resize(); hud(); draw();
+}
+let t0 = 0, tEnd = 0, replaying = false;
+const fmtT = ms => { const s2 = Math.floor(ms / 1000); return Math.floor(s2 / 60) + ':' + String(s2 % 60).padStart(2, '0'); };
+function hud() {
+  const best = randomLv ? null : progress[cur];
+  const tm = t0 ? fmtT((tEnd || performance.now()) - t0) : '0:00';
+  $('hud').innerHTML = `Ruchy: <b>${moves}</b> · najmniej: <b>${L.par == null ? '…' : L.par}</b> · ⏱ <b>${tm}</b>${best ? ` · rekord: <b>${best.moves}</b>${best.time ? ' / ' + fmtT(best.time) : ''}` : ''}`;
+  $('undoBtn').disabled = !hist.length;
+}
+// ---------- ruch ----------
+let anim = null, queue = [], hintPath = null;
+let facing = null;                 // w którą stronę patrzy gracz (do podnoszenia klocka)
+function tryMove(d, auto) {
+  if (done || (replaying && !auto)) return;
+  if (anim) { if (queue.length < 3) queue.push(d); return; }
+  if (d === 4) { if (!replaying || auto) action(); return; }
+  facing = d;
+  const N = step(L, S, d);
+  if (N && !t0) t0 = performance.now();
+  if (!N) { bump(d); return; }
+  hist.push(S); const from = S; S = N; moves++;
+  // podpowiedź: jeśli idziemy zgodnie z nią, przesuwamy ją
+  if (hintPath && hintPath[0] === 'URDL'[d]) hintPath = hintPath.slice(1); else hintPath = null;
+  const newly = N.attJ.filter(j => !from.attJ.includes(j) && !from.attJ.map(a => a + DIRS[d][0] + DIRS[d][1] * L.W).includes(j));
+  if (N.torn) { toast('💥 Galaretka się oderwała – nie zmieściła się', 1600); sfx('fall'); }
+  else if (newly.length) { toast('🟩 Galaretka się przykleiła!', 1500); sfx('stick'); }
+  hud();
+  if (window.__fast) { draw(); if (won(L, S)) win(); }      // tryb testowy – bez animacji
+  else startAnim(from, N, d);
+  if (N.teleported) sfx('tele'); else if (N.fell) sfx('fall'); else if (N.pushed) sfx('push'); else if (N.slid) sfx('slide'); else sfx('step');
+}
+// spacja: podnieś klocek obok (najpierw ten, w którego stronę patrzysz) albo odłóż go na podstawce
+function action(dir) {
+  if (done || anim) return;
+  const N = grab(L, S, dir != null ? dir : facing);
+  if (!N) {
+    if (S.attC.length) toast('Klocek możesz odłożyć tylko na <b>podstawce ⤓</b> – ustaw go na niej i naciśnij spację');
+    else if (S.carry.length) toast('Stań obok fioletowego klocka i naciśnij <b>spację</b>, żeby go podnieść');
+    sfx('bump'); return;
+  }
+  const g = N.grabbed === 'drop' ? 'G' : 'urdl'[[0, 1, 2, 3].find(k => grab(L, S, k) && grab(L, S, k).attC[0] === N.attC[0])];
+  if (hintPath && hintPath[0] === g) hintPath = hintPath.slice(1); else hintPath = null;
+  hist.push(S); S = N; moves++; sfx(N.grabbed === 'drop' ? 'push' : 'stick');
+  toast(N.grabbed === 'drop' ? '⤓ Odłożyłeś klocek' : '✋ Trzymasz klocek – idzie razem z Tobą', 1300);
+  hud(); draw();
+  if (won(L, S)) win();
+}
+function bump(d) { shake = { d, t: performance.now() }; sfx('bump'); requestAnimationFrame(() => draw()); }
+function undo() {
+  if (!hist.length || anim) return;
+  S = hist.pop(); moves++; done = false; hintPath = null; $('ov').style.display = 'none'; hud(); draw();
+}
+function restart() { if (anim) return; t0 = 0; tEnd = 0; S = { ...L.start }; hist = []; moves = 0; done = false; hintPath = null; $('ov').style.display = 'none'; hud(); draw(); }
+function startAnim(from, to, d) {
+  const dist = Math.max(1, Math.abs(to.player % L.W - from.player % L.W) + Math.abs(Math.floor(to.player / L.W) - Math.floor(from.player / L.W)), to.teleported ? 2 : 1);
+  anim = { from, to, d, t0: performance.now(), dur: to.teleported ? 260 : Math.min(600, 95 * dist + 20) };
+  requestAnimationFrame(frame);
+}
+function frame(now) {
+  if (!anim) return;
+  const k = Math.min(1, (now - anim.t0) / anim.dur);
+  draw(anim, k);
+  if (k < 1) { requestAnimationFrame(frame); return; }
+  anim = null; draw();
+  if (won(L, S)) { win(); return; }
+  if (queue.length) tryMove(queue.shift());
+}
+// ---------- wygrana ----------
+let winTimer = 0;
+function starsFor(m, par) { return m <= par ? 3 : m <= Math.ceil(par * 1.5) ? 2 : 1; }
+function win() {
+  done = true; queue = []; tEnd = performance.now(); hud();
+  if (replaying) { replaying = false; setTimeout(() => toast('▶ Tak wygląda najkrótsze rozwiązanie'), 200); return; }
+  const time = t0 ? tEnd - t0 : 0;
+  const st = L.par != null ? starsFor(moves, L.par) : 1;
+  let rec = '';
+  if (!randomLv) {
+    const old = progress[cur];
+    if (!old || moves < old.moves || (moves === old.moves && (!old.time || time < old.time))) { progress[cur] = { moves, time, stars: Math.max(st, old ? old.stars : 0) }; rec = old ? '🏆 Nowy rekord!' : ''; }
+    saveProgress();
+  }
+  if (randomLv && randomLv.kind === 'daily') { dailyWin(moves, time, st); return; }
+  sfx('win');
+  clearTimeout(winTimer); winTimer = setTimeout(() => {
+    if (!done) return;
+    const next = !randomLv && cur + 1 < LEVELS.length;
+    $('ovBox').innerHTML = `<h2>🎉 Wydostałeś się!</h2>
+      <div class="stars">${[1, 2, 3].map(k => `<span class="${k <= st ? '' : 'off'}">⭐</span>`).join('')}</div>
+      <p>Ruchy: <b>${moves}</b> · najmniej możliwe: <b>${L.par}</b> · czas: <b>${fmtT(time)}</b><br>${st === 3 ? 'Idealnie – najkrótsza możliwa droga!' : st === 2 ? `Do 3 gwiazdek: ${L.par} ruchów.` : `Na 2 gwiazdki: najwyżej ${Math.ceil(L.par * 1.5)} ruchów.`}<br>${rec}</p>
+      ${next ? `<button class="btn main big" id="wNext">Następny poziom ▶</button> ` : ''}
+      ${randomLv && randomLv.kind === 'random' ? `<button class="btn main big" id="wRand">🎲 Kolejny losowy</button> ` : ''}
+      ${randomLv && randomLv.fromEditor ? `<button class="btn main big" id="wEdit">🛠 Wróć do edytora</button> ` : ''}
+      <button class="btn big" id="wAgain">⏮ Jeszcze raz</button> ${st < 3 ? '<button class="btn big" id="wShow">▶ Pokaż najkrótsze</button> ' : ''}<button class="btn big" id="wList">🗂 Poziomy</button>`;
+    $('ov').style.display = 'flex';
+    if ($('wNext')) $('wNext').onclick = () => loadLevel(cur + 1);
+    if ($('wRand')) $('wRand').onclick = () => randomLevel(randomLv.tier);
+    $('wAgain').onclick = () => { $('ov').style.display = 'none'; restart(); };
+    if ($('wShow')) $('wShow').onclick = () => { $('ov').style.display = 'none'; replay(); };
+    if ($('wEdit')) $('wEdit').onclick = () => openEditor(randomLv.map);
+    $('wList').onclick = showLevels;
+  }, 350);
+}
+// ---------- rysowanie ----------
+let TS = 48, shake = null;
+const COLORS = { R: '#ff5d6c', G: '#52d97a', Y: '#ffd23f' };
+function resize() {
+  if (!L) return;
+  const maxW = innerWidth * 0.96, maxH = innerHeight - $('top').offsetHeight - 110 - ($('pad').offsetHeight || 0);
+  TS = Math.floor(Math.max(18, Math.min(maxW / L.W, maxH / L.H, 72)));
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = L.W * TS * dpr; cv.height = L.H * TS * dpr; cv.style.width = L.W * TS + 'px'; cv.style.height = L.H * TS + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  $('wrap').style.top = $('top').offsetHeight + 'px';
+}
+addEventListener('resize', () => { resize(); draw(); });
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function draw(a, k = 1) {
+  if (!L) return;
+  const W = L.W, H = L.H, T = TS;
+  const state = a ? a.to : S;
+  const filled = new Set(state.filled), crumb = new Set(state.crumb || []);
+  const open = openColors(L, null, null, state), occ = occupied(state);
+  const now = performance.now();
+  ctx.clearRect(0, 0, W * T, H * T);
+  const label = (txt, X, Y, size, color) => { ctx.fillStyle = color; ctx.font = `bold ${size}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, X, Y); };
+  // ---- pola
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, t = L.tile[i], X = x * T, Y = y * T;
+    if (t === '#') {
+      ctx.fillStyle = '#3b4170'; ctx.fillRect(X, Y, T, T);
+      ctx.fillStyle = '#4c5390'; ctx.fillRect(X + 2, Y + 2, T - 4, T * 0.55);
+      ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(X, Y + T - 3, T, 3);
+      continue;
+    }
+    ctx.fillStyle = (x + y) % 2 ? '#1d2140' : '#20254a'; ctx.fillRect(X, Y, T, T);
+    const hole = t === 'O' || crumb.has(i);
+    if (hole) {
+      if (filled.has(i)) { ctx.fillStyle = '#6b4a2a'; rr(X + T * .08, Y + T * .08, T * .84, T * .84, T * .12); ctx.fill(); ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 2; ctx.stroke(); }
+      else { const gr = ctx.createRadialGradient(X + T / 2, Y + T / 2, T * .05, X + T / 2, Y + T / 2, T * .55); gr.addColorStop(0, '#000'); gr.addColorStop(1, '#0b0c1a'); ctx.fillStyle = gr; rr(X + T * .06, Y + T * .06, T * .88, T * .88, T * .2); ctx.fill(); }
+      continue;
+    }
+    if (t === '~') {                                   // krucha podłoga
+      ctx.fillStyle = '#3a3150'; rr(X + 3, Y + 3, T - 6, T - 6, 5); ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 1.5; ctx.beginPath();
+      ctx.moveTo(X + T * .2, Y + T * .3); ctx.lineTo(X + T * .45, Y + T * .5); ctx.lineTo(X + T * .4, Y + T * .8);
+      ctx.moveTo(X + T * .45, Y + T * .5); ctx.lineTo(X + T * .78, Y + T * .38); ctx.moveTo(X + T * .62, Y + T * .44); ctx.lineTo(X + T * .7, Y + T * .75); ctx.stroke();
+    }
+    if (t === 'I') {                                   // lód
+      const gr = ctx.createLinearGradient(X, Y, X + T, Y + T); gr.addColorStop(0, '#8fdcff'); gr.addColorStop(1, '#4aa3d8');
+      ctx.fillStyle = gr; ctx.globalAlpha = .55; ctx.fillRect(X + 1, Y + 1, T - 2, T - 2); ctx.globalAlpha = 1;
+      ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(X + T * .2, Y + T * .35); ctx.lineTo(X + T * .4, Y + T * .2); ctx.moveTo(X + T * .55, Y + T * .8); ctx.lineTo(X + T * .8, Y + T * .55); ctx.stroke();
+    }
+    if (t === '1' || t === '2' || t === '3') {         // teleport
+      const col = { 1: '#ff7cf5', 2: '#53f0ff', 3: '#ffb347' }[t], rot = now / 500;
+      for (let r2 = 3; r2 >= 1; r2--) { ctx.strokeStyle = col; ctx.globalAlpha = .25 + r2 * .2; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(X + T / 2, Y + T / 2, T * .13 * r2, rot * r2, rot * r2 + 4.5); ctx.stroke(); }
+      ctx.globalAlpha = 1;
+    }
+    if (t in ARROW) {                                  // strzałka
+      ctx.fillStyle = 'rgba(255,255,255,.07)'; ctx.fillRect(X + 2, Y + 2, T - 4, T - 4);
+      ctx.save(); ctx.translate(X + T / 2, Y + T / 2); ctx.rotate(ARROW[t] * Math.PI / 2);
+      ctx.fillStyle = '#ffb86b'; ctx.beginPath(); ctx.moveTo(0, -T * .32); ctx.lineTo(T * .25, -T * .02); ctx.lineTo(T * .09, -T * .02); ctx.lineTo(T * .09, T * .3); ctx.lineTo(-T * .09, T * .3); ctx.lineTo(-T * .09, -T * .02); ctx.lineTo(-T * .25, -T * .02); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+    if (t in SWITCH) {                                 // przełącznik (dźwignia)
+      const c = COLORS[SWITCH[t]], on = !!(state.tog & TOGBIT[SWITCH[t]]);
+      ctx.fillStyle = 'rgba(0,0,0,.35)'; rr(X + T * .18, Y + T * .55, T * .64, T * .25, 5); ctx.fill();
+      ctx.strokeStyle = c; ctx.lineWidth = Math.max(3, T * .08); ctx.beginPath(); ctx.moveTo(X + T / 2, Y + T * .62); ctx.lineTo(X + T / 2 + (on ? 1 : -1) * T * .22, Y + T * .22); ctx.stroke();
+      ctx.fillStyle = c; ctx.beginPath(); ctx.arc(X + T / 2 + (on ? 1 : -1) * T * .22, Y + T * .22, T * .1, 0, 7); ctx.fill();
+    }
+    if (t === 'P') {
+      ctx.strokeStyle = '#c59cff'; ctx.lineWidth = 2; ctx.setLineDash([4, 3]); rr(X + 6, Y + 6, T - 12, T - 12, 6); ctx.stroke(); ctx.setLineDash([]);
+      label('⤓', X + T / 2, Y + T / 2 + 1, T * .38, 'rgba(197,156,255,.75)');
+    }
+    if (t === 'X') {
+      const p = (Math.sin(now / 300) + 1) / 2;
+      ctx.fillStyle = `rgba(120,255,170,${0.18 + 0.18 * p})`; rr(X + 3, Y + 3, T - 6, T - 6, T * .2); ctx.fill();
+      ctx.strokeStyle = '#7dffb0'; ctx.lineWidth = 2; ctx.setLineDash([5, 4]); rr(X + 5, Y + 5, T - 10, T - 10, T * .18); ctx.stroke(); ctx.setLineDash([]);
+      label('★', X + T / 2, Y + T / 2 + 1, T * .42, '#7dffb0');
+    }
+    if (isPlate(t)) {
+      const c = COLORS[t.toUpperCase()], on = occ.has(i);
+      ctx.fillStyle = on ? c : 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.arc(X + T / 2, Y + T / 2, T * .32, 0, 7); ctx.fill();
+      ctx.strokeStyle = c; ctx.lineWidth = 3; ctx.stroke();
+      if (on) { ctx.shadowColor = c; ctx.shadowBlur = 14; ctx.stroke(); ctx.shadowBlur = 0; }
+    }
+    if (isDoor(t)) {
+      const c = COLORS[t], isOpen = open.has(t) || occ.has(i);
+      ctx.fillStyle = c;
+      if (isOpen) { ctx.globalAlpha = .35; ctx.fillRect(X + 2, Y + 2, T * .14, T - 4); ctx.fillRect(X + T - 2 - T * .14, Y + 2, T * .14, T - 4); ctx.globalAlpha = 1; }
+      else { rr(X + 3, Y + 3, T - 6, T - 6, 5); ctx.fill(); ctx.fillStyle = 'rgba(0,0,0,.25)'; for (let k2 = 1; k2 < 4; k2++) ctx.fillRect(X + 3 + (T - 6) * k2 / 4 - 1, Y + 6, 2, T - 12);
+        label('🔒', X + T / 2, Y + T / 2 + 1, T * .36, 'rgba(255,255,255,.85)'); }
+    }
+  }
+  // ---- podpowiedź
+  if (hintPath && hintPath.length && !a) {
+    const d = 'URDL'.indexOf(hintPath[0]);
+    if (d >= 0) { const nx = S.player % W + DIRS[d][0], ny = Math.floor(S.player / W) + DIRS[d][1]; ctx.fillStyle = 'rgba(255,224,102,.55)'; ctx.beginPath(); ctx.arc(nx * T + T / 2, ny * T + T / 2, T * .16, 0, 7); ctx.fill(); }
+  }
+  // ---- animacja: skąd dokąd jedzie każdy obiekt
+  const pos = i => [i % W, Math.floor(i / W)];
+  const lerp = (f, t2) => { const [fx, fy] = pos(f), [tx, ty] = pos(t2); return [fx + (tx - fx) * k, fy + (ty - fy) * k]; };
+  const tele = a && a.to.teleported, anim = a && k < 1;
+  const pairMove = (fromArr, toArr) => { const gone = fromArr.filter(x => !toArr.includes(x)), came = toArr.filter(x => !fromArr.includes(x)); return gone.length === 1 && came.length === 1 ? [gone[0], came[0]] : null; };
+  const boxMove = anim ? pairMove(a.from.boxes, state.boxes) : null, heavyMove = anim ? pairMove(a.from.heavy, state.heavy) : null;
+  const fellBox = anim && a.to.fell ? (pairMove(a.from.boxes, [...state.boxes, -1]) || pairMove(a.from.heavy, [...state.heavy, -1])) : null;
+  const pdx = a ? (state.player % W) - (a.from.player % W) : 0, pdy = a ? Math.floor(state.player / W) - Math.floor(a.from.player / W) : 0;
+  const shiftBack = i => tele ? pos(i) : [i % W - pdx * (1 - k), Math.floor(i / W) - pdy * (1 - k)];
+  // ---- skrzynie
+  const drawBox = (x, y, fall, heavy) => {
+    const X = x * T, Y = y * T, s = fall ? 1 - fall * .35 : 1, o = T * (1 - s) / 2;
+    ctx.fillStyle = heavy ? '#7d8597' : '#c98a4b'; rr(X + T * .08 + o, Y + T * .08 + o, T * .84 * s, T * .84 * s, T * .12); ctx.fill();
+    ctx.strokeStyle = heavy ? '#4a5060' : '#8a5a2b'; ctx.lineWidth = Math.max(2, T * .06); ctx.stroke();
+    if (heavy) { ctx.fillStyle = '#4a5060'; for (const [u, v] of [[.25, .25], [.75, .25], [.25, .75], [.75, .75]]) { ctx.beginPath(); ctx.arc(X + T * u, Y + T * v, T * .05, 0, 7); ctx.fill(); }
+      label('⚓', X + T / 2, Y + T / 2 + 1, T * .34, '#2e3340'); }
+    else { ctx.beginPath(); ctx.moveTo(X + T * .2 + o, Y + T * .2 + o); ctx.lineTo(X + T * .8 - o, Y + T * .8 - o); ctx.moveTo(X + T * .8 - o, Y + T * .2 + o); ctx.lineTo(X + T * .2 + o, Y + T * .8 - o); ctx.stroke(); }
+  };
+  for (const b of state.boxes) { const p = boxMove && b === boxMove[1] ? lerp(boxMove[0], boxMove[1]) : pos(b); drawBox(p[0], p[1]); }
+  for (const b of state.heavy) { const p = heavyMove && b === heavyMove[1] ? lerp(heavyMove[0], heavyMove[1]) : pos(b); drawBox(p[0], p[1], 0, true); }
+  if (fellBox) { const [fx, fy] = pos(fellBox[0]); const n = a.to.filled.find(f => !a.from.filled.includes(f)); if (n !== undefined) { const p = lerp(fellBox[0], n); drawBox(p[0], p[1], k, a.from.heavy.includes(fellBox[0])); } }
+  // ---- galaretki i klocki do noszenia
+  const wob = Math.sin(now / 180) * T * .02;
+  const drawJelly = (x, y, att) => {
+    const X = x * T, Y = y * T;
+    ctx.fillStyle = att ? 'rgba(110,235,120,.9)' : 'rgba(110,235,120,.7)'; rr(X + T * .1 - wob, Y + T * .12 + wob, T * .8 + 2 * wob, T * .78 - wob, T * .28); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.45)'; ctx.beginPath(); ctx.ellipse(X + T * .34, Y + T * .3, T * .1, T * .06, -.5, 0, 7); ctx.fill();
+    if (att) { ctx.strokeStyle = '#d6ffd9'; ctx.lineWidth = 2; rr(X + T * .1, Y + T * .12, T * .8, T * .78, T * .28); ctx.stroke(); }
+  };
+  const drawCarry = (x, y, att) => {
+    const X = x * T, Y = y * T;
+    ctx.fillStyle = '#9b6bff'; rr(X + T * .1, Y + T * .1, T * .8, T * .8, T * .14); ctx.fill();
+    ctx.fillStyle = '#7a4be0'; rr(X + T * .1, Y + T * .62, T * .8, T * .28, T * .1); ctx.fill();
+    ctx.strokeStyle = '#efe4ff'; ctx.lineWidth = Math.max(2, T * .06); ctx.beginPath(); ctx.arc(X + T / 2, Y + T * .38, T * .14, Math.PI, 0); ctx.stroke();
+    if (att) { ctx.strokeStyle = '#ffe066'; ctx.lineWidth = 2.5; rr(X + T * .06, Y + T * .06, T * .88, T * .88, T * .16); ctx.stroke(); }
+  };
+  for (const j of state.jelly) { const [x, y] = pos(j); drawJelly(x, y, false); }
+  for (const c of state.carry) { const [x, y] = pos(c); drawCarry(x, y, false); }
+  const wasAttJ = j => anim && a.from.attJ.length && !a.from.jelly.includes(j);
+  for (const j of state.attJ) { const [x, y] = wasAttJ(j) ? shiftBack(j) : pos(j); drawJelly(x, y, true); }
+  for (const c of state.attC) { const [x, y] = anim && a.from.attC.length ? shiftBack(c) : pos(c); drawCarry(x, y, true); }
+  // ---- klon
+  if (state.clone >= 0) {
+    let [cx, cy] = anim && a.from.clone >= 0 ? lerp(a.from.clone, state.clone) : pos(state.clone);
+    const X = cx * T, Y = cy * T, pad = T * .2;
+    ctx.globalAlpha = .85; ctx.fillStyle = '#c792ff'; ctx.shadowColor = '#c792ff'; ctx.shadowBlur = 12; rr(X + pad, Y + pad, T - 2 * pad, T - 2 * pad, T * .12); ctx.fill(); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+    ctx.fillStyle = '#2a1240'; ctx.beginPath(); ctx.arc(X + T * .4, Y + T * .44, T * .055, 0, 7); ctx.arc(X + T * .6, Y + T * .44, T * .055, 0, 7); ctx.fill();
+  }
+  // ---- gracz
+  let [px, py] = pos(state.player);
+  if (anim) { if (tele) { if (k < .5) [px, py] = pos(a.from.player); } else [px, py] = lerp(a.from.player, state.player); }
+  if (shake && now - shake.t < 140) { const s2 = Math.sin((now - shake.t) / 140 * Math.PI) * .12; px += DIRS[shake.d][0] * s2; py += DIRS[shake.d][1] * s2; requestAnimationFrame(() => draw()); }
+  const X = px * T, Y = py * T, pad = T * .2;
+  if (state.attJ.length + state.attC.length) {
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = Math.max(2, T * .06);
+    for (const q of [...state.attJ, ...state.attC]) { const [x, y] = (anim && !(a.from.jelly || []).includes(q)) ? shiftBack(q) : pos(q);
+      if (Math.abs(x - px) + Math.abs(y - py) <= 1.01) { ctx.beginPath(); ctx.moveTo(X + T / 2, Y + T / 2); ctx.lineTo(x * T + T / 2, y * T + T / 2); ctx.stroke(); } }
+  }
+  if (tele && anim) { ctx.globalAlpha = Math.abs(k - .5) * 2; }
+  ctx.fillStyle = '#5ec8ff'; ctx.shadowColor = '#5ec8ff'; ctx.shadowBlur = 12; rr(X + pad, Y + pad, T - 2 * pad, T - 2 * pad, T * .12); ctx.fill(); ctx.shadowBlur = 0;
+  ctx.fillStyle = '#0d2a40'; const ey = Y + T * .44, dx = a ? DIRS[a.d][0] * T * .05 : 0, dy = a ? DIRS[a.d][1] * T * .05 : 0;
+  ctx.beginPath(); ctx.arc(X + T * .4 + dx, ey + dy, T * .055, 0, 7); ctx.arc(X + T * .6 + dx, ey + dy, T * .055, 0, 7); ctx.fill();
+  ctx.globalAlpha = 1;
+}
+// migające wyjście
+setInterval(() => { if (!anim) draw(); if (L && t0 && !tEnd) hud(); }, 120);
+
+// ---------- dźwięk ----------
+let AC = null;
+function sfx(kind) {
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    const o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime;
+    const f = { step: 330, push: 180, bump: 110, fall: 90, win: 660, stick: 520, tele: 880, slide: 260 }[kind];
+    o.type = kind === 'win' ? 'triangle' : 'square'; o.frequency.setValueAtTime(f, t);
+    if (kind === 'win' || kind === 'tele') o.frequency.exponentialRampToValueAtTime(kind === 'tele' ? 220 : 1320, t + .3);
+    if (kind === 'fall') o.frequency.exponentialRampToValueAtTime(40, t + .25);
+    g.gain.setValueAtTime(kind === 'step' ? .03 : .06, t); g.gain.exponentialRampToValueAtTime(.0001, t + (kind === 'win' ? .45 : .12));
+    o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + .5);
+  } catch (e) {}
+}
+
+// ---------- podpowiedź (liczona w tle) ----------
+const SRC = $('engineSrc').textContent;
+function worker(onmsg) { const w = new Worker(URL.createObjectURL(new Blob([SRC + '\n' + `onmessage = e => { const m = e.data;
+  if (m.cmd === 'solve') { const L = parseLevel(m.map); L.start = m.state; postMessage({ id: m.id, res: solve(L, 1500000) }); }
+  if (m.cmd === 'gen') { for (let s = m.seed; s < m.seed + 400; s++) { const mp = gen(s, m.tier); if (!mp) continue; const r = rate(mp); if (r && r.moves >= m.min && r.score >= m.minScore) { postMessage({ id: m.id, map: mp, par: r.moves }); return; } } postMessage({ id: m.id, map: null }); }
+};`], { type: 'text/javascript' }))); w.onmessage = onmsg; return w; }
+let hw = null, hid = 0;
+const HINTW = { U: '▲ góra', R: '▶ prawo', D: '▼ dół', L: '◀ lewo', G: 'spacja – odłóż klocek', u: 'spacja – podnieś klocek z góry', r: 'spacja – podnieś klocek z prawej', d: 'spacja – podnieś klocek z dołu', l: 'spacja – podnieś klocek z lewej' };
+function hint() {
+  if (done || anim) return;
+  if (hintPath && hintPath.length) { toast(`💡 Następny ruch: <b>${HINTW[hintPath[0]]}</b>`); draw(); return; }
+  toast('💡 Myślę…', 8000);
+  if (hw) hw.terminate();
+  const id = ++hid;
+  hw = worker(e => {
+    if (e.data.id !== id) return; hw.terminate(); hw = null;
+    const r = e.data.res;
+    if (!r) { toast('Za trudne do policzenia z tego miejsca – spróbuj cofnąć kilka ruchów'); return; }
+    if (r.moves < 0) { toast('😬 Z tego ustawienia nie da się już wyjść – cofnij (Z) albo zacznij od nowa (R)', 4000); return; }
+    hintPath = r.path; moves += 0;
+    toast(`💡 Następny ruch: <b>${HINTW[r.path[0]]}</b> <small>(do wyjścia jeszcze ${r.moves} ruchów)</small>`, 3500);
+    draw();
+  });
+  hw.postMessage({ cmd: 'solve', id, map: (randomLv || LEVELS[cur]).map, state: JSON.parse(JSON.stringify(S)) });
+}
+// ---------- losowy poziom ----------
+const TIERS = [
+  { name: 'łatwy', o: { W: 8, H: 7, walls: 4, chain: 1, colors: 1, holes: 0, boxes: 2 }, min: 14, minScore: 40 },
+  { name: 'średni', o: { W: 9, H: 8, walls: 6, chain: 2, colors: 2, holes: 0.4, boxes: 3 }, min: 22, minScore: 65 },
+  { name: 'trudny', o: { W: 11, H: 9, walls: 9, chain: 3, colors: 3, holes: 0.4, boxes: 4 }, min: 30, minScore: 90 },
+];
+let gw = null;
+function randomLevel(tier) {
+  if (tier == null) {
+    $('ovBox').innerHTML = `<h2>🎲 Losowy poziom</h2><p>Komputer ułoży nowy pokój i sprawdzi, że da się z niego wyjść.</p>
+      ${TIERS.map((t, i) => `<button class="btn main big" data-t="${i}">${t.name}</button>`).join(' ')}<br><br><button class="btn" id="rClose">Anuluj</button>`;
+    $('ov').style.display = 'flex';
+    $('ovBox').querySelectorAll('[data-t]').forEach(b => b.onclick = () => randomLevel(+b.dataset.t));
+    $('rClose').onclick = () => $('ov').style.display = 'none';
+    return;
+  }
+  $('ovBox').innerHTML = `<h2>🎲 Układam pokój…</h2><p>Sprawdzam, czy da się z niego wyjść.</p>`; $('ov').style.display = 'flex';
+  if (gw) gw.terminate();
+  const T = TIERS[tier], tryGen = seed => {
+    gw = worker(e => {
+      gw.terminate(); gw = null;
+      if (!e.data.map) { tryGen(seed + 400); return; }
+      loadLevel(0, { kind: 'random', map: e.data.map, par: e.data.par, name: 'Losowy', tier, tierName: T.name, hint: '' });
+    });
+    gw.postMessage({ cmd: 'gen', id: 1, seed, tier: T.o, min: T.min, minScore: T.minScore });
+  };
+  tryGen(Math.floor(Math.random() * 1e9));
+}
+// ---------- ekrany ----------
+function showLevels() {
+  const unlocked = i => i === 0 || progress[i - 1] || progress[i] || LEVELS[i].ch !== LEVELS[i - 1].ch;
+  const cell = (l, i) => { const p = progress[i], lock = !unlocked(i);
+    return `<div class="lv ${p ? 'done' : ''} ${i === cur && !randomLv ? 'cur' : ''} ${lock ? 'lock' : ''}" data-i="${i}" title="${l.name}">${lock ? '🔒' : i + 1}<small>${p ? '⭐'.repeat(p.stars) : ''}</small></div>`; };
+  const CH = { 1: '📦 Rozdział 1 – skrzynie, przyciski i dziury', 2: '🟩 Rozdział 2 – galaretka i klocek do noszenia', 3: '🧊 Rozdział 3 – lód i teleporty', 4: '🔀 Rozdział 4 – przełączniki, strzałki i krucha podłoga', 5: '⚓ Rozdział 5 – ciężka skrzynia i klon' };
+  const chs = [...new Set(LEVELS.map(l => l.ch))];
+  const mine = myLevels.length ? `<h3 style="margin:10px 0 0">🛠 Moje poziomy</h3><div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:8px 0">${myLevels.map((l, i) => `<span class="lv" style="font-size:15px;padding:8px 12px" data-my="${i}">${l.name.replace(/</g, '')} <a href="#" data-ed="${i}" title="edytuj" style="text-decoration:none">✏️</a> <a href="#" data-del="${i}" title="usuń" style="text-decoration:none">🗑️</a></span>`).join('')}</div>` : '';
+  $('ovBox').innerHTML = `<h2>🗂 Poziomy</h2>` + chs.map(c => `<h3 style="margin:10px 0 0">${CH[c]}</h3><div class="grid">${LEVELS.map((l, i) => l.ch === c ? cell(l, i) : '').join('')}</div>`).join('') + `
+<p>Zdobyte gwiazdki: <b>${Object.values(progress).reduce((a, p) => a + p.stars, 0)}</b> / ${LEVELS.length * 3}</p>${mine}
+  <button class="btn big" id="lClose">Zamknij</button> <button class="btn big" id="lCode">📥 Wczytaj kod poziomu</button>`;
+  $('ovBox').querySelectorAll('[data-my]').forEach(e => e.onclick = ev => { if (ev.target.closest('a')) return; playCustom(myLevels[+e.dataset.my].map, myLevels[+e.dataset.my].name); });
+  $('ovBox').querySelectorAll('[data-ed]').forEach(e => e.onclick = ev => { ev.preventDefault(); ED = { name: myLevels[+e.dataset.ed].name }; openEditor(myLevels[+e.dataset.ed].map); });
+  $('ovBox').querySelectorAll('[data-del]').forEach(e => e.onclick = ev => { ev.preventDefault(); if (confirm('Usunąć „' + myLevels[+e.dataset.del].name + '”?')) { myLevels.splice(+e.dataset.del, 1); saveMine(); showLevels(); } });
+  $('lCode').onclick = edLoadCode;
+  $('ov').style.display = 'flex';
+  $('ovBox').querySelectorAll('.lv:not(.lock)').forEach(e => e.onclick = () => loadLevel(+e.dataset.i));
+  $('lClose').onclick = () => $('ov').style.display = 'none';
+}
+function showRules() {
+  const ic = (bg, br = '') => `<span class="ico" style="background:${bg};${br}"></span>`;
+  $('ovBox').innerHTML = `<h2>❔ Jak grać</h2><div class="rules">
+    Jesteś ${ic('#5ec8ff')} małym kwadratem zamkniętym w pokoju. Musisz dojść do ${ic('rgba(120,255,170,.4)', 'border:2px dashed #7dffb0')} <b>wyjścia ★</b>.<br>
+    ${ic('#c98a4b')} <b>Skrzynię</b> możesz pchać (nie ciągnąć!) – tylko jedną naraz.<br>
+    ${ic('transparent', 'border:3px solid #ff5d6c;border-radius:50%')} <b>Przycisk</b> otwiera ${ic('#ff5d6c')} <b>drzwi w tym samym kolorze</b>, dopóki coś na nim stoi – skrzynia albo Ty. Gdy zejdziesz, drzwi się zamkną (chyba że ktoś w nich stoi).<br>
+    ${ic('#000')} <b>Dziura</b> – nie da się przez nią przejść. Wepchnij do niej skrzynię, żeby ją zasypać.<br>
+    ${ic('rgba(110,235,120,.85)', 'border-radius:8px')} <b>Galaretka</b> – gdy staniesz obok niej, przykleja się do Ciebie i chodzi razem z Tobą (z tej strony, z której ją dotknąłeś!). Jeśli zahaczy o ścianę, skrzynię albo zamknięte drzwi – <b>odrywa się</b> i zostaje.<br>
+    ${ic('#9b6bff')} <b>Klocek do noszenia</b> – stań obok i naciśnij <b>spację</b>, żeby go podnieść (podniesiesz ten, w którego stronę patrzysz). Odłożyć go możesz tylko na ${ic('transparent', 'border:2px dashed #c59cff')} <b>podstawce ⤓</b> – i podnieść z innej strony.<br>
+    ${ic('#7ccbf0')} <b>Lód</b> – wchodzisz i ślizgasz się, aż w coś uderzysz. Skrzynia pchnięta na lód też jedzie. Ślizgając się, zatrzymasz się na skrzyni (nie pchniesz jej).<br>
+    🌀 <b>Teleporty</b> – pola z tym samym kolorem wiru są połączone: wchodzisz w jeden, wychodzisz drugim (skrzynię też można przepchnąć).<br>
+    🎚️ <b>Przełącznik</b> – wejście na niego (Twoje albo skrzyni) na stałe przestawia drzwi swojego koloru: zamknięte otwiera, otwarte zamyka.<br>
+    ➡️ <b>Strzałka</b> – na to pole wejdziesz tylko w kierunku strzałki (skrzynia też).<br>
+    ${ic('#3a3150')} <b>Krucha podłoga</b> – możesz po niej przejść raz; gdy zejdziesz, zapada się w dziurę.<br>
+    ${ic('#7d8597')} <b>Ciężka skrzynia ⚓</b> – zwykłym pchnięciem się nie ruszy. Pchniesz ją z rozpędu (ślizgając się po lodzie) albo gdy za Tobą jest przyklejona galaretka lub trzymany klocek.<br>
+    ${ic('#c792ff')} <b>Klon</b> – fioletowy kwadracik robi dokładnie te same ruchy co Ty (gdy coś go zablokuje, stoi). Oboje musicie stanąć na wyjściu.<br>
+    🟩🟦 <b>Wyjście na 2 pola</b> – musisz zająć je oba: Ty i to, co masz przy sobie. Pomyśl, z której strony się przyczepić!<br>
+    ⭐⭐⭐ za wyjście w najmniejszej możliwej liczbie ruchów (komputer ją policzył).<br><br>
+    ⌨️ Strzałki / WASD – ruch · <b>spacja</b> – podnieś/odłóż klocek · <b>Z</b> – cofnij · <b>R</b> – od nowa · <b>H</b> – podpowiedź. Na telefonie: przesuń palcem albo użyj strzałek pod planszą.</div>
+    <br><button class="btn main big" id="rOk">Gramy!</button>`;
+  $('ov').style.display = 'flex'; $('rOk').onclick = () => $('ov').style.display = 'none';
+}
+
+// ---------- powtórka najkrótszego rozwiązania ----------
+function solveAsync(map, state, cb) {
+  const w = worker(e => { w.terminate(); cb(e.data.res); });
+  w.postMessage({ cmd: 'solve', id: 0, map, state });
+}
+function curMap() { return (randomLv || LEVELS[cur]).map; }
+function replay() {
+  toast('▶ Liczę najkrótsze rozwiązanie…', 5000);
+  solveAsync(curMap(), L.start, r => {
+    if (!r || r.moves < 0) { toast('Nie udało się policzyć rozwiązania'); return; }
+    restart(); replaying = true; toast('▶ Powtórka – patrz uważnie (każdy klawisz ją przerywa)', 3000);
+    let i = 0;
+    const tick = () => {
+      if (!replaying || done) return;
+      if (anim) { setTimeout(tick, 40); return; }
+      if (i >= r.path.length) { replaying = false; return; }
+      const ch = r.path[i++];
+      if ('URDL'.includes(ch)) tryMove('URDL'.indexOf(ch), true);
+      else { replaying = false; action(ch === 'G' ? undefined : 'urdl'.indexOf(ch)); replaying = true; }
+      setTimeout(tick, 230);
+    };
+    setTimeout(tick, 500);
+  });
+}
+addEventListener('keydown', () => { if (replaying) { replaying = false; toast('Powtórka przerwana'); } }, true);
+
+// ---------- wyzwanie dnia (ten sam poziom dla wszystkich, ranking online) ----------
+const ONLINE_URL = 'https://zapal-lampke-default-rtdb.europe-west1.firebasedatabase.app';
+const DAILY_TIERS = [
+  { name: 'lód i teleporty', o: { W: 10, H: 8, walls: 7, chain: 1, colors: 1, holes: 0.3, boxes: 2, tele: 1, ice: 2 } },
+  { name: 'skrzynie i drzwi', o: { W: 10, H: 9, walls: 8, chain: 2, colors: 2, holes: 0.4, boxes: 3 } },
+  { name: 'galaretka', o: { W: 10, H: 9, walls: 8, chain: 1, colors: 1, holes: 0.3, boxes: 2, jelly: 1, exit2: 1 } },
+  { name: 'przełączniki i strzałki', o: { W: 10, H: 8, walls: 7, chain: 2, colors: 2, holes: 0.3, boxes: 2, arrows: 3, crumble: 2, switches: 0.5 } },
+  { name: 'klocek do noszenia', o: { W: 10, H: 9, walls: 8, chain: 1, colors: 1, holes: 0, boxes: 2, carry: 1, pads: 2, exit2: 1 } },
+  { name: 'ciężka skrzynia', o: { W: 10, H: 8, walls: 7, chain: 1, colors: 1, holes: 0.4, boxes: 2, heavy: 1, ice: 2, jelly: 1 } },
+  { name: 'klon', o: { W: 10, H: 8, walls: 7, chain: 1, colors: 1, holes: 0, boxes: 1, clone: 1 } },
+];
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+function daySeed(day) { let h = 2166136261; for (const c of day) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h % 100000000; }
+function dailyStart() {
+  const day = today(), tier = DAILY_TIERS[new Date().getDay()];
+  let cached = null; try { cached = JSON.parse(localStorage.getItem('kwadratDaily') || 'null'); } catch (e) {}
+  if (cached && cached.day === day) { loadLevel(0, { kind: 'daily', day, map: cached.map, par: cached.par, tierName: tier.name, hint: `Dzisiejszy temat: ${tier.name}. Ten sam poziom ma dziś każdy – liczą się ruchy, potem czas.` }); return; }
+  $('ovBox').innerHTML = `<h2>📅 Wyzwanie dnia</h2><p>Układam dzisiejszy poziom (${tier.name})…</p>`; $('ov').style.display = 'flex';
+  const seed = daySeed(day);
+  const w = worker(e => {
+    w.terminate();
+    if (!e.data.map) { $('ovBox').innerHTML = '<h2>📅</h2><p>Nie udało się ułożyć poziomu.</p><button class="btn" onclick="this.closest(\'.overlay\').style.display=\'none\'">OK</button>'; return; }
+    try { localStorage.setItem('kwadratDaily', JSON.stringify({ day, map: e.data.map, par: e.data.par })); } catch (er) {}
+    dailyStart();
+  });
+  w.postMessage({ cmd: 'gen', id: 1, seed, tier: tier.o, min: 18, minScore: 55 });
+}
+const fbKey = n => n.replace(/[.#$\[\]\/]/g, '_').slice(0, 20);
+async function dailyWin(m, time, st) {
+  const day = randomLv.day;
+  let nick = ''; try { nick = localStorage.getItem('kwadratNick') || ''; } catch (e) {}
+  const show = (html) => { $('ovBox').innerHTML = html; $('ov').style.display = 'flex'; };
+  const head = `<h2>📅 Wyzwanie dnia zaliczone!</h2><div class="stars">${[1, 2, 3].map(k => `<span class="${k <= st ? '' : 'off'}">⭐</span>`).join('')}</div>
+    <p>Ruchy: <b>${m}</b> (najmniej możliwe: ${L.par}) · czas: <b>${fmtT(time)}</b></p>`;
+  if (!nick) {
+    show(head + `<p>Wpisz imię do rankingu:</p><input id="nickIn" maxlength="16" style="font:inherit;padding:6px 10px;border-radius:8px"> <button class="btn main" id="nickOk">Zapisz wynik</button>`);
+    $('nickOk').onclick = () => { const v = $('nickIn').value.trim(); if (!v) return; try { localStorage.setItem('kwadratNick', v); } catch (e) {} dailyWin(m, time, st); };
+    return;
+  }
+  show(head + '<p>Wysyłam wynik do rankingu…</p>');
+  const base = `${ONLINE_URL}/kwadrat/daily/${day}`;
+  let list = null, err = '';
+  try {
+    const mine = await (await fetch(`${base}/${fbKey(nick)}.json`)).json();
+    if (!mine || m < mine.moves || (m === mine.moves && time < mine.time)) {
+      const r = await fetch(`${base}/${fbKey(nick)}.json`, { method: 'PUT', body: JSON.stringify({ nick, moves: m, time: Math.round(time), at: Date.now() }) });
+      if (!r.ok) throw new Error(r.status);
+    }
+    list = Object.values((await (await fetch(`${base}.json`)).json()) || {});
+  } catch (e) { err = String(e.message || e); }
+  let rank = '';
+  if (list) {
+    list.sort((a, b) => a.moves - b.moves || a.time - b.time);
+    const me = list.findIndex(x => x.nick === nick);
+    rank = `<table style="margin:6px auto;border-collapse:collapse">${list.slice(0, 10).map((x, i) => `<tr style="${x.nick === nick ? 'color:#ffe08a;font-weight:800' : ''}"><td style="padding:3px 10px">${i + 1}.</td><td style="padding:3px 10px;text-align:left">${x.nick.replace(/</g, '')}</td><td style="padding:3px 10px">${x.moves} ruchów</td><td style="padding:3px 10px">${fmtT(x.time)}</td></tr>`).join('')}</table>
+      ${me >= 10 ? `<p>Twoje miejsce: <b>${me + 1}</b> z ${list.length}</p>` : `<p>Graczy dzisiaj: ${list.length}</p>`}`;
+  } else rank = `<p style="color:#ffb3a8">Ranking online jest niedostępny (${err}). Wynik zapisany tylko u Ciebie.</p>`;
+  show(head + `<h3>🏆 Dzisiejszy ranking</h3>${rank}<button class="btn big" id="dAgain">⏮ Spróbuj lepiej</button> ${st < 3 ? '<button class="btn big" id="dShow">▶ Pokaż najkrótsze</button> ' : ''}<button class="btn big" id="dClose">Zamknij</button>
+    <p style="font-size:12px;opacity:.6">Grasz jako <b>${nick.replace(/</g, '')}</b> · <a href="#" id="dNick" style="color:#9cc4ff">zmień imię</a></p>`);
+  $('dAgain').onclick = () => { $('ov').style.display = 'none'; restart(); };
+  if ($('dShow')) $('dShow').onclick = () => { $('ov').style.display = 'none'; replay(); };
+  $('dClose').onclick = () => $('ov').style.display = 'none';
+  $('dNick').onclick = e => { e.preventDefault(); try { localStorage.removeItem('kwadratNick'); } catch (er) {} dailyWin(m, time, st); };
+}
+
+// ---------- własne poziomy: kod / link ----------
+const encodeMap = m => btoa(m.replace(/^\n+/, '').split('\n').join('|')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const decodeMap = c => { try { return '\n' + atob(c.replace(/-/g, '+').replace(/_/g, '/')).split('|').join('\n'); } catch (e) { return null; } };
+let myLevels = []; try { myLevels = JSON.parse(localStorage.getItem('kwadratMine') || '[]'); } catch (e) {}
+const saveMine = () => { try { localStorage.setItem('kwadratMine', JSON.stringify(myLevels)); } catch (e) {} };
+function playCustom(map, name, fromEditor) {
+  const err = validateMap(map); if (err) { toast(err); return false; }
+  loadLevel(0, { kind: 'custom', map, par: null, name, fromEditor, hint: fromEditor ? 'Test Twojego poziomu – liczę najmniejszą liczbę ruchów…' : '' });
+  const lv = randomLv;
+  solveAsync(map, L.start, r => {
+    if (randomLv !== lv) return;
+    if (!r) { L.par = '?'; $('hint').textContent = 'Poziom jest zbyt duży, żeby komputer policzył najkrótszą drogę.'; }
+    else if (r.moves < 0) { L.par = '–'; $('hint').textContent = '⚠️ Z tego poziomu nie da się wyjść!'; }
+    else { L.par = r.moves; lv.par = r.moves; $('hint').textContent = fromEditor ? `Da się przejść – najmniej ${r.moves} ruchów.` : ''; }
+    hud();
+  });
+  return true;
+}
+function validateMap(map) {
+  const t = map.replace(/^\n+/, '');
+  if ((t.match(/[@+]/g) || []).length !== 1) return 'Na planszy musi być dokładnie jeden gracz (@)';
+  if (!t.includes('X')) return 'Brakuje wyjścia ★';
+  if ((t.match(/K/g) || []).length > 1) return 'Może być najwyżej jeden klon';
+  for (const d of '123') { const n = (t.match(new RegExp(d, 'g')) || []).length; if (n && n !== 2) return `Teleport ${d} musi mieć dokładnie 2 pola (jest ${n})`; }
+  return '';
+}
+
+// ---------- edytor ----------
+const PAL = [['#', 'ściana'], ['.', 'podłoga'], ['@', 'gracz'], ['X', 'wyjście'], ['$', 'skrzynia'], ['H', 'ciężka skrzynia'], ['O', 'dziura'], ['~', 'krucha podłoga'],
+  ['I', 'lód'], ['1', 'teleport 1'], ['2', 'teleport 2'], ['3', 'teleport 3'], ['r', 'przycisk czerwony'], ['g', 'przycisk zielony'], ['y', 'przycisk żółty'],
+  ['a', 'przełącznik czerwony'], ['b', 'przełącznik zielony'], ['c', 'przełącznik żółty'], ['R', 'drzwi czerwone'], ['G', 'drzwi zielone'], ['Y', 'drzwi żółte'],
+  ['^', 'strzałka w górę'], ['>', 'strzałka w prawo'], ['v', 'strzałka w dół'], ['<', 'strzałka w lewo'], ['J', 'galaretka'], ['C', 'klocek do noszenia'], ['P', 'podstawka'], ['K', 'klon']];
+let ED = null;                     // { grid: [[ch]], brush, name }
+function openEditor(map) {
+  const src = (map || `
+##########
+#@.......#
+#........#
+#........#
+#.......X#
+##########`).replace(/^\n+/, '').split('\n');
+  const W = Math.max(...src.map(r => r.length));
+  ED = { grid: src.map(r => r.padEnd(W, '#').split('')), brush: '#', name: ED ? ED.name : '' };
+  randomLv = { kind: 'editor' };
+  $('ov').style.display = 'none'; done = true; anim = null;
+  $('edPanel').style.display = 'flex'; $('pad').style.display = 'none';
+  $('title').textContent = '🛠 Edytor poziomów';
+  $('hint').textContent = 'Wybierz element i klikaj (albo przeciągaj) po planszy. Brzegi muszą być ścianą.';
+  renderPalette(); edRedraw();
+}
+function closeEditor() { $('edPanel').style.display = 'none'; $('pad').style.display = ''; ED = null; loadLevel(cur); }
+function edMap() { return '\n' + ED.grid.map(r => r.join('')).join('\n'); }
+function edRedraw() {
+  const map = edMap();
+  try { L = parseLevel(map); } catch (e) { return; }
+  L.par = null; S = { ...L.start }; resize(); draw();
+  $('hud').innerHTML = `Rozmiar: <b>${ED.grid[0].length}×${ED.grid.length}</b>`;
+}
+function renderPalette() {
+  $('edPal').innerHTML = PAL.map(([c, n]) => `<button class="btn pal${ED.brush === c ? ' main' : ''}" data-c="${c === '"' ? '&quot;' : c}" title="${n}"><canvas width="30" height="30" data-ic="${c}"></canvas></button>`).join('');
+  $('edPal').querySelectorAll('[data-c]').forEach(b => b.onclick = () => { ED.brush = b.dataset.c; renderPalette(); $('edBrush').textContent = PAL.find(p => p[0] === ED.brush)[1]; });
+  $('edBrush').textContent = PAL.find(p => p[0] === ED.brush)[1];
+  // ikonki: rysujemy mini-planszę 1×1 z danym elementem
+  $('edPal').querySelectorAll('canvas[data-ic]').forEach(c => iconFor(c, c.dataset.ic));
+}
+function iconFor(cnv, ch) {
+  const saveL = L, saveS = S, saveTS = TS, real = ctx;
+  try {
+    L = parseLevel('\n' + ch); S = { ...L.start }; if (S.player < 0) S.player = -100; TS = 30;
+    ctx = cnv.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); draw();
+  } catch (e) {}
+  ctx = real; L = saveL; S = saveS; TS = saveTS;
+}
+function edPaint(ev) {
+  if (!ED) return;
+  const r = cv.getBoundingClientRect(), x = Math.floor((ev.clientX - r.left) / TS), y = Math.floor((ev.clientY - r.top) / TS);
+  const H = ED.grid.length, W = ED.grid[0].length;
+  if (x < 0 || y < 0 || x >= W || y >= H) return;
+  let b = ED.brush;
+  if ((x === 0 || y === 0 || x === W - 1 || y === H - 1) && b !== '#') return;
+  if (b === '@' || b === 'K') ED.grid.forEach(row => row.forEach((c, i) => { if (c === b) row[i] = '.'; }));
+  if (ED.grid[y][x] === b) return;
+  ED.grid[y][x] = b; edRedraw();
+}
+let painting = false;
+cv.addEventListener('pointerdown', e => { if (!ED) return; painting = true; edPaint(e); });
+cv.addEventListener('pointermove', e => { if (painting) edPaint(e); });
+addEventListener('pointerup', () => painting = false);
+function edResize(dw, dh) {
+  const H = ED.grid.length, W = ED.grid[0].length, nW = Math.max(5, Math.min(18, W + dw)), nH = Math.max(5, Math.min(14, H + dh));
+  const g = [];
+  for (let y = 0; y < nH; y++) { g.push([]); for (let x = 0; x < nW; x++) {
+    const border = x === 0 || y === 0 || x === nW - 1 || y === nH - 1;
+    g[y].push(border ? '#' : (y < H - 1 && x < W - 1 && y > 0 && x > 0 ? ED.grid[y][x] : '.'));
+  } }
+  ED.grid = g; edRedraw();
+}
+function edCheck() {
+  const map = edMap(), err = validateMap(map); if (err) { toast(err); return; }
+  toast('🔎 Sprawdzam…', 20000);
+  solveAsync(map, parseLevel(map).start, r => {
+    if (!r) toast('Za dużo możliwości, żeby to policzyć – spróbuj mniejszy poziom', 4000);
+    else if (r.moves < 0) toast('❌ Z tego poziomu nie da się wyjść', 4000);
+    else toast(`✅ Da się przejść! Najmniej <b>${r.moves}</b> ruchów`, 4000);
+  });
+}
+function edShare() {
+  const map = edMap(), err = validateMap(map); if (err) { toast(err); return; }
+  const code = encodeMap(map), link = location.href.split('#')[0] + '#lvl=' + code + (ED.name ? '&n=' + encodeURIComponent(ED.name) : '');
+  $('ovBox').innerHTML = `<h2>🔗 Udostępnij poziom</h2><p>Wyślij link znajomemu – otworzy się od razu Twój poziom:</p>
+    <textarea id="shLink" readonly style="width:min(520px,80vw);height:70px;font:13px monospace;border-radius:8px;padding:6px">${link}</textarea><br>
+    <p style="font-size:13px;opacity:.75">Link działa, gdy gra jest w internecie (np. na GitHubie). Zamiast linku możesz wysłać sam kod:<br><code style="word-break:break-all">${code}</code></p>
+    <button class="btn main" id="shCopy">📋 Kopiuj link</button> <button class="btn" id="shClose">Zamknij</button>`;
+  $('ov').style.display = 'flex';
+  $('shCopy').onclick = () => { $('shLink').select(); try { navigator.clipboard.writeText(link); } catch (e) { document.execCommand('copy'); } toast('Skopiowano'); };
+  $('shClose').onclick = () => $('ov').style.display = 'none';
+}
+function edSave() {
+  const map = edMap(), err = validateMap(map); if (err) { toast(err); return; }
+  $('ovBox').innerHTML = `<h2>💾 Zapisz poziom</h2><p>Nazwa: <input id="svName" maxlength="24" value="${(ED.name || '').replace(/"/g, '')}" style="font:inherit;padding:6px 10px;border-radius:8px"></p><button class="btn main" id="svOk">Zapisz</button> <button class="btn" id="svNo">Anuluj</button>`;
+  $('ov').style.display = 'flex';
+  $('svOk').onclick = () => {
+    const name = $('svName').value.trim() || 'Mój poziom'; ED.name = name;
+    const i = myLevels.findIndex(l => l.name === name);
+    if (i >= 0) myLevels[i].map = map; else myLevels.push({ name, map });
+    saveMine(); $('ov').style.display = 'none'; toast('💾 Zapisano w „Moje poziomy”');
+  };
+  $('svNo').onclick = () => $('ov').style.display = 'none';
+}
+function edLoadCode() {
+  $('ovBox').innerHTML = `<h2>📥 Wczytaj poziom z kodu</h2><input id="ldCode" placeholder="wklej kod albo link" style="width:min(480px,80vw);font:inherit;padding:6px 10px;border-radius:8px"><br><br>
+    <button class="btn main" id="ldPlay">▶ Graj</button> <button class="btn" id="ldEdit">🛠 Edytuj</button> <button class="btn" id="ldNo">Anuluj</button>`;
+  $('ov').style.display = 'flex';
+  const get = () => { let c = $('ldCode').value.trim(); const m = c.match(/lvl=([^&]+)/); if (m) c = m[1]; return decodeMap(c); };
+  $('ldPlay').onclick = () => { const m = get(); if (!m) { toast('Niepoprawny kod'); return; } if (ED) { $('edPanel').style.display = 'none'; $('pad').style.display = ''; ED = null; } playCustom(m, 'Poziom z kodu'); };
+  $('ldEdit').onclick = () => { const m = get(); if (!m) { toast('Niepoprawny kod'); return; } openEditor(m); };
+  $('ldNo').onclick = () => $('ov').style.display = 'none';
+}
+// ---------- sterowanie ----------
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  const d = { arrowup: 0, w: 0, arrowright: 1, d: 1, arrowdown: 2, s: 2, arrowleft: 3, a: 3 }[k];
+  if (d !== undefined) { e.preventDefault(); if ($('ov').style.display !== 'flex') tryMove(d); return; }
+  if (k === 'z' || k === 'backspace') { e.preventDefault(); undo(); }
+  if (k === 'r') restart();
+  if (k === 'h') hint();
+  if (k === ' ') { e.preventDefault(); if ($('ov').style.display !== 'flex') tryMove(4); }
+  if (k === 'enter' && $('ov').style.display === 'flex') { const b = $('wNext') || $('rOk') || $('wRand'); if (b) b.click(); }
+});
+let touch = null;
+cv.addEventListener('touchstart', e => { const t = e.touches[0]; touch = [t.clientX, t.clientY]; }, { passive: true });
+cv.addEventListener('touchend', e => {
+  if (!touch) return; const t = e.changedTouches[0], dx = t.clientX - touch[0], dy = t.clientY - touch[1]; touch = null;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 20) return;
+  tryMove(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0));
+});
+document.querySelectorAll('#pad [data-d]').forEach(b => b.onclick = () => tryMove(+b.dataset.d));
+$('undoBtn').onclick = undo; $('resetBtn').onclick = restart; $('hintBtn').onclick = hint;
+$('lvBtn').onclick = showLevels; $('dailyBtn').onclick = dailyStart; $('editBtn').onclick = () => { ED = null; openEditor(); }; $('rulesBtn').onclick = showRules; $('randBtn').onclick = () => randomLevel();
+new ResizeObserver(() => { resize(); draw(); }).observe($('top'));
+let start = 0; try { start = +localStorage.getItem('kwadratCur') || 0; } catch (e) {}
+loadLevel(Math.min(start, LEVELS.length - 1));
+{ const m = location.hash.match(/lvl=([^&]+)/), n = location.hash.match(/n=([^&]+)/);
+  if (m) { const map = decodeMap(m[1]); if (map) setTimeout(() => playCustom(map, n ? decodeURIComponent(n[1]) : 'Poziom od znajomego'), 50); } }
+if (!localStorage.getItem('kwadratRules')) { localStorage.setItem('kwadratRules', '1'); showRules(); }
+window.__k = { action, get S() { return S; }, get L() { return L; }, tryMove, loadLevel, get done() { return done; }, get moves() { return moves; }, LEVELS };
+</script>
+</body>
+</html>
