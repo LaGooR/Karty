@@ -651,8 +651,8 @@ function gen(seed, o) {
   return g.map(r => r.join('')).join('\n');
 }
 // ocena: ile pchnięć, zmian kierunku, rozmiar przeszukania
-function rate(map) {
-  const L = E.parseLevel(map), r = E.solve(L, 400000);
+function rate(map, lim = 400000) {
+  const L = E.parseLevel(map), r = E.solve(L, lim);
   if (!r || r.moves < 0) return null;
   let S = L.start, pushes = 0, turns = 0, lastPushDir = null;
   let grabs = 0; const used = {};
@@ -782,7 +782,19 @@ const LEVELS = [{"name":"Pierwszy przycisk","hint":"Wepchnij skrzynię na czerwo
 {"name":"Dwa pokoje","hint":"","map":"\n\n##########\n#....$.#X#\n#..g.D.#G#\n#......#R#\n#.###.@A.#\n#......#.#\n#$#......#\n##########\n=A\n#####\n#..##\n#r..#\n#.#.#\n#.###\n=D\n#####\n#...#\n#..##\n#.#.#\n###.#","ch":10,"par":45},
 {"name":"Kartonowe miasto","hint":"","map":"\n\n##########\n#..##.#X##\n#.#...#G##\n#O#..@#R##\n#$..r..A.#\n#....D...#\n#..##$..##\n##########\n=A\n#.###\n#...#\n#...#\n#...#\n##.##\n=D\n#.####\n..g..#\n##...#\n#....#\n######","ch":10,"par":48},
 {"name":"Trzy pudełka","hint":"","map":"\n\n##########\n#...D....#\n#..#.....#\n#.###.#..#\n#.###....#\n#..@...###\n#.A....RX#\n##########\n=A\n####.#\n#....#\n...E.#\n#....#\n######\n=D\n##.##\n#...#\n#...#\n#r...\n#####\n=E\n#.####\n#.#..#\n#....#\n#.$.##\n######","ch":10,"par":46},
-{"name":"Nieskończoność","hint":"","map":"\n\n##########\n#..##....#\n#.......$#\n###.A.#..#\n#XR......#\n###.@E...#\n#...######\n##########\n=A\n#####\n#..##\n....#\n#D..#\n#####\n=D\n##.##\n#r..#\n#....\n#...#\n#####\n=E\n###.#\n#...#\n#.#.#\n#....\n#####","ch":10,"par":46}];
+{"name":"Nieskończoność","hint":"","map":"\n\n##########\n#..##....#\n#.......$#\n###.A.#..#\n#XR......#\n###.@E...#\n#...######\n##########\n=A\n#####\n#..##\n....#\n#D..#\n#####\n=D\n##.##\n#r..#\n#....\n#...#\n#####\n=E\n###.#\n#...#\n#.#.#\n#....\n#####","ch":10,"par":46},
+{"name":"Arcymistrz","hint":"","map":"\n############\n#...##@.#X##\n#......a#Y##\n#..1..#.#G##\n#1#.#.#$#R##\n#$.O#.cIIII#\n#...#$#I##I#\n#......IIIg#\n############","ch":11,"par":82},
+{"name":"Wielka łamigłówka","hint":"","map":"\n############\n#.#..###..##\n#IIII.....##\n#IIII..a#..#\n#IgI#$O1.#R#\n#1..#...$#G#\n#..$.@...#Y#\n#.####..c#X#\n############","ch":11,"par":83},
+{"name":"Lepka pułapka","hint":"","map":"\n##########\n#CJ...#X##\n#..####X##\n##.g.O#G##\n##.$$P#R##\n##..#....#\n##.@r...##\n##########","ch":11,"par":64},
+{"name":"Galaretowy węzeł","hint":"","map":"\n##########\n#XXGR...@#\n######...#\n#...$J.C.#\n#..g#$...#\n#..##..#a#\n#..##...P#\n##########","ch":11,"par":74},
+{"name":"Ciężki przypadek","hint":"","map":"\n###########\n#XGR......#\n####I.....#\n##II#$..#H#\n###.#..@X.#\n#.####....#\n#K..rg..#.#\n###########","ch":11,"par":42},
+{"name":"Klonowa zagadka","hint":"","map":"\n###########\n#H..#..##X#\n#.#.#...#G#\n#.#.$.#K#R#\n#.....#...#\n#@.X#O#.O.#\n#.II..g..r#\n###########","ch":11,"par":37},
+{"name":"Nocna fabryka","hint":"","map":"\n###########\nM...n###..#\n#.$.n.#...#\n#...$....##\n#..#Bwwm..#\n####..t.BT#\n###.@...#G#\n#..g....#X#\n######LL###","ch":11,"par":61},
+{"name":"Mechaniczny labirynt","hint":"","map":"\n#########L#\n#..m#.....#\n#B..B.###.#\n#g..#..#..#\n#ee.@.t#$.#\n#.O...$.ww#\nL......####\n#.#....TGX#\n######M####","ch":11,"par":67},
+{"name":"Kartonowa forteca","hint":"","map":"\n\n###########\n#.#.......#\n####.#...A#\n#XGR.##...#\n####.....@#\n#.....D...#\n#####.OO..#\n##..#.$...#\n###########\n=A\n##.####\n#..r#.#\n#.....#\n#......\n#######\n=D\n###.#\n#...#\n#$.##\n#g..#\n#####","ch":11,"par":55},
+{"name":"Pudełkowy chaos","hint":"","map":"\n\n###########\n#....##...#\n#........r#\n#..O...@..#\n#...$.A..D#\n##R#......#\n##G#..#.###\n##X#....#.#\n###########\n=A\n#####.#\n#.....#\n#.....#\n##..#.#\n#######\n=D\n#######\n#..#..#\n#.#...#\n#$..#g#\n#####.#","ch":11,"par":47},
+{"name":"Matrioszka mistrza","hint":"","map":"\n\n###########\n#.......#X#\n#.##....#R#\n#..####...#\n#..$..#...#\n#$D...#...#\n#...A##..@#\n###########\n=A\n#.###\n#.E..\n#...#\n#r#.#\n#####\n=D\n######\n#.#.##\n##...#\n....##\n#.#..#\n######\n=E\n#.####\n#...##\n#.#..#\n#....#\n####.#\n######","ch":11,"par":49},
+{"name":"Ostateczne pudełko","hint":"","map":"\n\n###########\n#...A...#.#\n#..##.#.#.#\n#@..#.#.#.#\n#$.##.....#\n#..##R#O..#\n#..##X#####\n###########\n=A\n#####\n#D.##\n#..E.\n#...#\n##.##\n=D\n#####\n#...#\n#..##\n#.r..\n###.#\n=E\n#####\n#$..#\n....#\n###.#\n#####","ch":11,"par":45}];
 if (typeof module !== "undefined") module.exports = LEVELS;
 
 const $ = id => document.getElementById(id);
@@ -803,7 +815,7 @@ function loadLevel(i, rnd) {
   $('title').textContent = !rnd ? `Poziom ${i + 1}: ${def.name}` : rnd.kind === 'daily' ? `📅 Wyzwanie dnia – ${rnd.day}` : rnd.kind === 'custom' ? `🛠 ${rnd.name || 'Własny poziom'}` : `🎲 Losowy poziom (${rnd.tierName})`;
   $('hint').textContent = L.hintText;
   $('ov').style.display = 'none';
-  const BG = { 1: ['#2a2f55', '#141629'], 2: ['#234536', '#10201a'], 3: ['#1f4560', '#0d1c2a'], 4: ['#45305a', '#1b1226'], 5: ['#4d3c28', '#1f170e'], 6: ['#15172a', '#05060c'], 7: ['#4a2f2a', '#1e110e'], 8: ['#173f52', '#081a24'], 9: ['#4a3550', '#1a1020'], 10: ['#2f3a66', '#0e1024'] };
+  const BG = { 1: ['#2a2f55', '#141629'], 2: ['#234536', '#10201a'], 3: ['#1f4560', '#0d1c2a'], 4: ['#45305a', '#1b1226'], 5: ['#4d3c28', '#1f170e'], 6: ['#15172a', '#05060c'], 7: ['#4a2f2a', '#1e110e'], 8: ['#173f52', '#081a24'], 9: ['#4a3550', '#1a1020'], 10: ['#2f3a66', '#0e1024'], 11: ['#5a4a14', '#1c1606'] };
   const bg = BG[!rnd ? def.ch : 1] || BG[1]; document.body.style.setProperty('--bg1', bg[0]); document.body.style.setProperty('--bg2', bg[1]);
   resize(); hud(); draw();
 }
@@ -1319,7 +1331,7 @@ function showLevels() {
   const unlocked = i => i === 0 || progress[i - 1] || progress[i] || LEVELS[i].ch !== LEVELS[i - 1].ch;
   const cell = (l, i) => { const p = progress[i], lock = !unlocked(i);
     return `<div class="lv ${p ? 'done' : ''} ${i === cur && !randomLv ? 'cur' : ''} ${lock ? 'lock' : ''}" data-i="${i}" title="${l.name}">${lock ? '🔒' : i + 1}<small>${p ? '⭐'.repeat(p.stars) : ''}</small></div>`; };
-  const CH = { 1: '📦 Rozdział 1 – skrzynie, przyciski i dziury', 2: '🟩 Rozdział 2 – galaretka i klocek do noszenia', 3: '🧊 Rozdział 3 – lód i teleporty', 4: '🔀 Rozdział 4 – przełączniki, strzałki i krucha podłoga', 5: '⚓ Rozdział 5 – ciężka skrzynia i klon', 6: '🌑 Rozdział 6 – ciemność', 7: '🧲 Rozdział 7 – kruchy mur, taśmy i magnes', 8: '💧 Rozdział 8 – woda, zegar, lustrzany klon i kolorowe galaretki', 9: '📦 Rozdział 9 – pudełka z pokojem w środku', 10: '🎁 Rozdział 10 – pudełko w pudełku (trudne)' };
+  const CH = { 1: '📦 Rozdział 1 – skrzynie, przyciski i dziury', 2: '🟩 Rozdział 2 – galaretka i klocek do noszenia', 3: '🧊 Rozdział 3 – lód i teleporty', 4: '🔀 Rozdział 4 – przełączniki, strzałki i krucha podłoga', 5: '⚓ Rozdział 5 – ciężka skrzynia i klon', 6: '🌑 Rozdział 6 – ciemność', 7: '🧲 Rozdział 7 – kruchy mur, taśmy i magnes', 8: '💧 Rozdział 8 – woda, zegar, lustrzany klon i kolorowe galaretki', 9: '📦 Rozdział 9 – pudełka z pokojem w środku', 10: '🎁 Rozdział 10 – pudełko w pudełku (trudne)', 11: '🏆 Rozdział 11 – mistrzowskie (najtrudniejsze)' };
   const chStars = c => LEVELS.reduce((a, l, i) => a + (l.ch === c && progress[i] ? progress[i].stars : 0), 0), chMax = c => LEVELS.filter(l => l.ch === c).length * 3;
   const chs = [...new Set(LEVELS.map(l => l.ch))];
   const mine = myLevels.length ? `<h3 style="margin:10px 0 0">🛠 Moje poziomy</h3><div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:8px 0">${myLevels.map((l, i) => `<span class="lv" style="font-size:15px;padding:8px 12px" data-my="${i}">${l.name.replace(/</g, '')} <a href="#" data-ed="${i}" title="edytuj" style="text-decoration:none">✏️</a> <a href="#" data-del="${i}" title="usuń" style="text-decoration:none">🗑️</a></span>`).join('')}</div>` : '';
