@@ -68,6 +68,20 @@
   .res td, .res th { padding: 5px 10px; } .res th { color: #bfe3c9; }
   #toast { position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%); background: rgba(0,0,0,.8); padding: 10px 18px; border-radius: 12px; font-weight: 700; display: none; z-index: 950; }
   @media (max-width: 900px) { #sheet { width: 190px; font-size: 12px; } }
+  /* telefon: zapis zwinięty na górze stołu (dotknij, by rozwinąć), stół na całą szerokość */
+  @media (max-width: 700px) {
+    #top { padding: 5px 6px; gap: 4px; } #top h1 { font-size: 16px; margin-right: 2px; }
+    .btn { padding: 4px 7px; font-size: 12px; border-radius: 7px; }
+    #sheet { left: 6px; right: 6px; top: 4px; width: auto; max-height: 30px; overflow: hidden; padding: 4px 8px; font-size: 11px; cursor: pointer; }
+    #sheet::after { content: '▼ dotknij – cały zapis'; position: absolute; right: 8px; top: 6px; font-size: 10px; opacity: .7; }
+    #sheet:not(.open) table { display: none; }
+    #sheet.open { max-height: 65%; overflow: auto; z-index: 800; background: rgba(10,40,20,.95); }
+    #sheet.open::after { content: '▲ zwiń'; }
+    #sheet h3 { font-size: 12px; margin: 0 0 2px; display: inline; }
+    #info { left: 6px !important; right: 6px; font-size: 12px; padding: 5px 8px; text-align: center; }
+    .seat { font-size: 12px; } .seat .nm { font-size: 13px; }
+    #panel { padding: 6px 8px; gap: 6px; } #panel .msg { font-size: 13px; } .btn.big { font-size: 15px; padding: 7px 12px; }
+  }
 </style>
 </head>
 <body>
@@ -962,18 +976,22 @@ function cardEl(c, up, w) {
   e.onclick = null; e.style.opacity = 1;
   return e;
 }
+function narrowT() { return table.clientWidth <= 700; }
+function sideW() { return narrowT() ? 0 : $('sheet').offsetWidth + 20; }   // na telefonie zapis nie zajmuje boku stołu
+function topOff() { return narrowT() ? 38 : 0; }
 function seatPos(p, W, H) {
-  const PW = W - ($('sheet').offsetWidth + 20);
+  const PW = W - sideW(), T0 = 26 + topOff();
   p = rel(p);
   if (p === 0) return { x: PW / 2, y: H - CH * 0.55 };
-  if (M.n === 2) return { x: PW / 2, y: 26 };
-  return p === 1 ? { x: PW * 0.2, y: 26 } : { x: PW * 0.8, y: 26 };
+  if (M.n === 2) return { x: PW / 2, y: T0 };
+  return p === 1 ? { x: PW * 0.25, y: T0 } : { x: PW * 0.75, y: T0 };
 }
 function render() {
   if (!M || !M.R) return;
   const R = M.R, n = M.n, W = table.clientWidth, H = table.clientHeight;
-  const PW = W - ($('sheet').offsetWidth + 20);
+  const PW = W - sideW();
   CW = Math.floor(Math.max(50, Math.min(PW / 9.5, H / 5 / 1.4, 140) * ZOOM)); CH = CW * 1.4;
+  if (narrowT()) { const k = Math.max(1, R.hands[ME].length); CW = Math.floor(Math.max(44, Math.min(PW * 0.94 / (1 + 0.72 * (k - 1)), H / 5.2 / 1.4, 90) * ZOOM)); CH = CW * 1.4; }   // telefon: karty tak duże, jak się zmieszczą
   const sw = Math.round(CW * 0.55);                          // karty przeciwników
   const seen = new Set();
   const place = (c, up, w, x, y, z, rot = 0) => { const e = cardEl(c, up, w); e.style.left = x + 'px'; e.style.top = y + 'px'; e.style.zIndex = z; e.style.transform = rot ? `rotate(${rot}deg)` : ''; seen.add(c.id); return e; };
@@ -1063,12 +1081,13 @@ function renderInfo() {
   if (M.n === 2 && R.deadMusik && R.phase !== 'end') t += `<br><span style="opacity:.85">🂠 Ostatnia lewa zabiera musik: 4 karty (2 odłożone + 2 nieznane)</span>`;
   if (R.phase === 'play') t += `<br>Lewa ${Math.min(R.tricks + 1, M.n === 3 ? 8 : 10)} z ${M.n === 3 ? 8 : 10}`;
   $('info').innerHTML = t;
+  if (narrowT()) { const sw = Math.round(CW * 0.55); $('info').style.top = (26 + topOff() + sw * 1.4 + 48) + 'px'; } else $('info').style.top = '';
 }
 function renderSheet() {
   const n = M.n;
   const head = `<tr><th></th>${M.names.map((x, i) => `<th>${nmOf(i)}</th>`).join('')}</tr>`;
   const rows = M.history.map((h, i) => `<tr class="row" data-h="${i}" title="Pokaż historię rozdania ${i + 1}"><td class="k">${i + 1}.</td>${h.gains.map((g, p) => `<td class="${g < 0 ? 'neg' : p === h.bidder ? 'made' : ''}">${p === h.bidder ? (g < 0 ? '−' + h.contract : '✔' + h.contract) : g}</td>`).join('')}</tr>`).join('');
-  $('sheet').innerHTML = `<h3>📋 Zapis (do 1000)</h3><table>${head}${rows}<tr class="tot"><td class="k">razem</td>${M.scores.map(s => `<td>${s}${s >= 800 ? '🛢' : ''}</td>`).join('')}</tr></table>`;
+  $('sheet').innerHTML = `<h3>📋 Zapis (do 1000)</h3>${narrowT() ? ` <b style="color:#ffe08a">${M.scores.map((s, p) => `${nmOf(p).replace('Komputer ', 'K')} ${s}`).join(' · ')}</b>` : ''}<table>${head}${rows}<tr class="tot"><td class="k">razem</td>${M.scores.map(s => `<td>${s}${s >= 800 ? '🛢' : ''}</td>`).join('')}</tr></table>`;
   $('sheet').scrollTop = 1e6;
   $('sheet').querySelectorAll('tr.row').forEach(tr => tr.onclick = () => showHistory(+tr.dataset.h));
 }
@@ -1102,7 +1121,7 @@ function renderPanel(hy) {
   P.style.display = html ? 'flex' : 'none';
   P.innerHTML = html;
   P.style.top = 'auto'; P.style.bottom = (table.clientHeight - hy + 14) + 'px';
-  P.style.left = (table.clientWidth - ($('sheet').offsetWidth + 20)) / 2 + 'px';
+  P.style.left = (table.clientWidth - sideW()) / 2 + 'px';
   P.querySelectorAll('[data-bid]').forEach(b => b.onclick = () => humanBid(+b.dataset.bid));
   if ($('bidSel')) $('bidSel').onchange = e => e.target.value && humanBid(+e.target.value);
   if ($('musikBtn')) $('musikBtn').onclick = () => humanMusik(0);
@@ -1222,6 +1241,7 @@ $('fast').onchange = () => { try { localStorage.setItem('tysiacFast', $('fast').
 addEventListener('resize', render);
 if (location.protocol === 'file:') $('solLink').href = 'pasjans.html';     // na komputerze plik nazywa się pasjans.html
 new ResizeObserver(() => { table.style.top = $('top').offsetHeight + 'px'; render(); }).observe($('top'));
+$('sheet').addEventListener('click', e => { if (!narrowT()) return; const S2 = $('sheet'); if (!S2.classList.contains('open')) { S2.classList.add('open'); e.stopPropagation(); e.preventDefault(); } else if (e.target.closest('h3') || !e.target.closest('tr.row')) S2.classList.remove('open'); }, true);
 
 // ============================================================
 // GRA PRZEZ INTERNET (PeerJS): gospodarz prowadzi grę i komputerowych graczy,
