@@ -1378,8 +1378,11 @@ function netHost(n) {
   NET.seats = [{ name: nick, kind: 'local' }]; for (let i = 1; i < n; i++) NET.seats.push({ name: n === 3 && i === 2 ? 'Komputer' : 'Komputer', kind: 'ai' });
   $('netMsg').textContent = 'Zakładam stół…';
   const peer = new Peer(NET_PREFIX + NET.code); NET.peer = peer;
-  peer.on('open', () => { netLobbyView(); netUI(); });
-  peer.on('error', e => { if (e.type === 'unavailable-id') { peer.destroy(); netHost(n); } else if ($('netMsg')) $('netMsg').textContent = 'Błąd połączenia: ' + e.type; });
+  peer.on('open', () => { NET.retry = 0; netLobbyView(); netUI(); if ($('netMsg')) $('netMsg').textContent = '✅ Stół gotowy – czekam na graczy. Nie wyłączaj ekranu i nie przełączaj aplikacji, dopóki wszyscy nie dołączą.'; });
+  // telefon gubi połączenie z serwerem (wygaszony ekran, zmiana Wi-Fi/LTE) – łączymy się ponownie z tym samym kodem stołu
+  const again = (why) => { if (peer.destroyed || NET.peer !== peer) return; if ($('netMsg')) $('netMsg').textContent = '🔄 Połączenie przerwane (' + why + ') – łączę ponownie…'; clearTimeout(NET.rt); NET.rt = setTimeout(() => { if (!peer.destroyed && NET.peer === peer && peer.disconnected) { try { peer.reconnect(); } catch (e) { } } }, Math.min(10000, 1500 * (1 + (NET.retry = (NET.retry || 0) + 1)))); };
+  peer.on('disconnected', () => again('rozłączono'));
+  peer.on('error', e => { if (e.type === 'unavailable-id') { if (peer.disconnected && NET.retry) { again('kod zajęty'); return; } peer.destroy(); netHost(n); } else if (['network', 'server-error', 'socket-error', 'socket-closed', 'disconnected'].includes(e.type)) again(e.type); else if ($('netMsg')) $('netMsg').textContent = 'Błąd połączenia: ' + e.type; });
   peer.on('connection', conn => {
     conn.on('data', d => netHostData(conn, d));
     conn.on('close', () => netHostClose(conn));
@@ -1433,15 +1436,22 @@ function netJoin(code) {
   peer.on('open', () => {
     const conn = peer.connect(NET_PREFIX + code, { reliable: true });
     NET.hostConn = conn;
-    const to = setTimeout(() => { if (NET.mode !== 'guest' && $('netMsg')) $('netMsg').textContent = 'Nie ma stołu o takim kodzie (albo gospodarz jest offline).'; }, 9000);
+    const to = setTimeout(() => { if (NET.mode !== 'guest' && $('netMsg')) $('netMsg').textContent = 'Nie ma stołu o takim kodzie (albo gospodarz jest offline – na jego telefonie gra musi być otwarta i ekran włączony).'; }, 12000);
     conn.on('open', () => conn.send({ t: 'hello', name: nick }));
     conn.on('data', d => { clearTimeout(to); netGuestData(d); });
     conn.on('close', () => netHostGone());
   });
-  peer.on('error', e => { if ($('netMsg')) $('netMsg').textContent = e.type === 'peer-unavailable' ? 'Nie ma stołu o takim kodzie.' : 'Błąd połączenia: ' + e.type; });
+  peer.on('error', e => {
+    if (e.type === 'peer-unavailable' && (NET.jtry = (NET.jtry || 0) + 1) <= 4) {   // gospodarz mógł się właśnie łączyć ponownie – spróbuj jeszcze raz
+      if ($('netMsg')) $('netMsg').textContent = `Szukam stołu ${code}… (próba ${NET.jtry + 1}/5)`; setTimeout(() => { if (NET.peer === peer && NET.mode !== 'guest') { peer.destroy(); netJoin(code); } }, 2500); return; }
+    NET.jtry = 0; if ($('netMsg')) $('netMsg').textContent = e.type === 'peer-unavailable' ? 'Nie ma stołu o takim kodzie (sprawdź kod; gospodarz musi mieć grę otwartą i włączony ekran).' : 'Błąd połączenia: ' + e.type; });
 }
+// powrót do karty / odblokowanie ekranu: odnów połączenie z serwerem
+document.addEventListener('visibilitychange', () => { const P = NET.peer; if (document.visibilityState === 'visible' && P && !P.destroyed && P.disconnected) { try { P.reconnect(); } catch (e) { } } });
+setInterval(() => { const P = NET.peer; if (NET.mode === 'host' && P && !P.destroyed && P.disconnected) { try { P.reconnect(); } catch (e) { } } }, 15000);
 let guestHist = [];
 function netGuestData(d) {
+  NET.jtry = 0;
   if (d.t === 'reject') { $('netMsg').textContent = d.why; NET.peer.destroy(); NET.peer = null; return; }
   if (d.t === 'welcome') { gen++; NET.mode = 'guest'; NET.mySeat = d.seat; NET.code = d.code; netUI(); return; }
   if (d.t === 'lobby') { NET.seats = d.seats; NET.code = d.code; NET.started = d.started; if ((ovKind === 'net' && $('ov').style.display === 'flex') || !d.started) netLobbyView(); return; }
