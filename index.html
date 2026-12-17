@@ -43,6 +43,7 @@
   #modeInfo .r { color: #ff8a8a; }
   #msg { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: rgba(0,0,0,.6); padding: 8px 16px; border-radius: 12px; font-weight: 700; display: none; z-index: 60; }
   canvas#fx { position: fixed; inset: 0; pointer-events: none; z-index: 90; }
+  @media (max-width: 700px) { #top .btn, #top select.btn { padding: 4px 7px; font-size: 12px; border-radius: 7px; } #top { gap: 4px !important; padding: 5px 6px !important; } }
 </style>
 </head>
 <body>
@@ -343,7 +344,9 @@ function renderModeInfo() {
     <div class="h" style="margin-top:8px">Poziom</div><div class="v">${mode === 'hard' ? '🔥 Trudny' : '🙂 Łatwy'}</div>
     <div class="ex">z zapasu ${mode === 'hard' ? '3 karty, gra się wierzchnią' : '1 karta'}</div>`;
   const tb = table.getBoundingClientRect(), w = 190;
+  el.style.display = '';
   if (X0 >= w + 24) Object.assign(el.style, { left: (X0 - w - 14) + 'px', top: (tb.top + rowY) + 'px', width: w + 'px', fontSize: '', padding: '' });
+  else if (CW < 70) { el.style.display = 'none'; }   // telefon: brak miejsca – tryb widać na zaznaczonych przyciskach u góry
   else {
     // mało miejsca: krótki opis między zapasem a polami asów
     el.innerHTML = `<div class="h">Jak gramy</div><div class="v" style="font-size:${Math.max(11, CW * 0.13)}px">⬇️ ${name}</div><div class="v" style="font-size:${Math.max(11, CW * 0.12)}px">${mode === 'hard' ? '🔥 Trudny · 3 karty' : '🙂 Łatwy · 1 karta'}</div>`;
@@ -541,7 +544,7 @@ function layout() {
     table.appendChild(d);
   }
 }
-addEventListener('resize', () => { if (ACTIVE !== 'osiem') return; layout(); render(true); renderModeInfo(); });
+addEventListener('resize', () => { if (ACTIVE !== 'osiem' || typeof G === 'undefined' || !G) return; layout(); render(true); renderModeInfo(); });
 function cardEl(c) {
   let e = els.get(c.id);
   if (!e) {
