@@ -85,7 +85,7 @@
   <button class="btn" id="rulesBtn">❔ Zasady</button>
   <a class="btn" href="tysiac.html">🃏 Tysiąc</a>
   <a class="btn" href="index.html">🂡 Pasjanse</a>
-  <span id="verTag" style="margin-left:auto;font-size:12px;font-weight:700;color:#ffd54a;opacity:.85">Poker v1.3 · 18.12</span>
+  <span id="verTag" style="margin-left:auto;font-size:12px;font-weight:700;color:#ffd54a;opacity:.85">Poker v1.4 · 18.12</span>
 </div>
 <div id="table">
   <div id="felt"></div>
@@ -324,13 +324,15 @@ async function finish() {
     let prev = 0;
     for (const lv of levels) {
       let pot = 0; for (const p of G.players) pot += Math.max(0, Math.min(p.total, lv) - prev);
-      const elig = L.filter(p => p.total >= lv); prev = lv; if (!pot || !elig.length) continue;
+      const elig = L.filter(p => p.total >= lv), prevLv = prev; prev = lv; if (!pot || !elig.length) continue;
       const best = Math.max(...elig.map(p => p.score)), win = elig.filter(p => p.score === best);
       const share = Math.floor(pot / win.length); let rem = pot - share * win.length;
-      for (const w of win) { w.stack += share + (rem-- > 0 ? 1 : 0); w.win = true; G.result.push({ name: w.name, amt: share, hand: handName(w.score) }); log(`🏆 ${w.name} wygrywa ${share} – ${handName(w.score)}`); }
+      const contrib = G.players.filter(p => p.total > prevLv).length;   // ile osób dołożyło się do tej puli
+      if (elig.length === 1 && contrib === 1) { const w = elig[0]; w.stack += pot; G.result.push({ name: w.name, amt: pot, ret: true }); log(`↩️ ${w.name} odzyskuje nadwyżkę ${pot} (nikt jej nie sprawdził)`); continue; }
+      for (const w of win) { w.stack += share + (rem-- > 0 ? 1 : 0); w.win = true; G.result.push({ name: w.name, amt: share, hand: handName(w.score), side: prevLv > 0 }); log(`🏆 ${w.name} wygrywa ${share}${prevLv > 0 ? ' (pula boczna)' : ''} – ${handName(w.score)}`); }
     }
-    const byName = {}; for (const r of G.result) { if (!byName[r.name]) byName[r.name] = { ...r }; else byName[r.name].amt += r.amt; }
-    setMsg(Object.values(byName).map(r => `🏆 ${r.name} wygrywa ${fmt(r.amt)}${r.hand ? ' – ' + r.hand : ''}`).join('<br>'));
+    const byName = {}; for (const r of G.result.filter(r => !r.ret)) { if (!byName[r.name]) byName[r.name] = { ...r }; else { byName[r.name].amt += r.amt; byName[r.name].side = byName[r.name].side && r.side; } }
+    setMsg(Object.values(byName).map(r => `🏆 ${r.name} wygrywa ${fmt(r.amt)}${r.side ? ' (pula boczna)' : ''}${r.hand ? ' – ' + r.hand : ''}`).concat(G.result.filter(r => r.ret).map(r => `<span style="opacity:.8;font-size:13px">↩️ ${r.name} odzyskuje ${fmt(r.amt)} nadwyżki (nikt nie sprawdził)</span>`)).join('<br>'));
   }
   for (const p of G.players) p.inHand = false;
   G.done = true; save(); bankSave(); render(); showActions(); netSync();
