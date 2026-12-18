@@ -27,6 +27,9 @@
   .seat .nm { font-weight: 800; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .seat .st { font-size: 13px; color: #ffe08a; }
   .seat .act { font-size: 12px; min-height: 15px; color: #cfe; white-space: nowrap; }
+  .seat .cards.tight .card + .card { margin-left: calc(var(--cw) * -0.6); }
+  #myCards .card.sel { transform: translateY(-14px); box-shadow: 0 0 0 3px #f5c842, 0 4px 8px rgba(0,0,0,.5); }
+  #myCards .card { transition: transform .15s; }
   .seat .cards { display: flex; justify-content: center; gap: 3px; margin-bottom: 3px; min-height: 10px; }
   .bet { position: absolute; transform: translate(-50%, -50%); font-size: 13px; font-weight: 800; background: rgba(0,0,0,.55); border-radius: 12px; padding: 2px 8px 2px 4px; white-space: nowrap; }
   .chip { display: inline-block; width: 13px; height: 13px; border-radius: 50%; background: #e33; border: 2px dashed #fff; vertical-align: -2px; margin-right: 3px; }
@@ -71,6 +74,7 @@
 <div id="top">
   <h1>♠ Poker</h1>
   <button class="btn" id="newBtn">🔄 Nowa gra</button>
+  <select class="btn" id="variant" title="Odmiana pokera"><option value="holdem">♠ Texas Hold'em</option><option value="draw">🂠 Klasyczny (5 kart)</option></select>
   <select class="btn" id="nBots" title="Liczba przeciwników">
     <option value="1">1 przeciwnik</option><option value="2">2 przeciwników</option><option value="3">3 przeciwników</option><option value="4">4 przeciwników</option><option value="5" selected>5 przeciwników</option>
   </select>
@@ -81,7 +85,7 @@
   <button class="btn" id="rulesBtn">❔ Zasady</button>
   <a class="btn" href="tysiac.html">🃏 Tysiąc</a>
   <a class="btn" href="index.html">🂡 Pasjanse</a>
-  <span id="verTag" style="margin-left:auto;font-size:12px;font-weight:700;color:#ffd54a;opacity:.85">Poker v1.1 · 18.12 (online)</span>
+  <span id="verTag" style="margin-left:auto;font-size:12px;font-weight:700;color:#ffd54a;opacity:.85">Poker v1.2 · 18.12</span>
 </div>
 <div id="table">
   <div id="felt"></div>
@@ -184,13 +188,13 @@ function preflopStr(h) {   // 0..1 – przybliżona siła startowa
 function newGame() {
   clearTimeout(timer); busy = false;
   const nb = +$('nBots').value, names = shuffle(BOT_NAMES.slice());
-  G = { players: [], dealer: rnd(nb + 1), hand: 0, sb: 10, bb: 20, lvl: +$('lvl').value, over: false };
+  G = { players: [], dealer: rnd(nb + 1), hand: 0, sb: 10, bb: 20, lvl: +$('lvl').value, over: false, variant: $('variant').value };
   G.players.push({ name: myName(), bot: false, stack: START });
   for (let i = 0; i < nb; i++) G.players.push({ name: names[i], bot: true, stack: START, style: 0.75 + Math.random() * 0.5 });
   save(); startHand();
 }
 function myName() { try { return localStorage.getItem('pokerNick') || 'Ty'; } catch (e) { return 'Ty'; } }
-function save() { if (online()) return; try { if (G) localStorage.setItem('pokerSave', JSON.stringify({ players: G.players.map(p => ({ name: p.name, bot: p.bot, stack: p.stack, style: p.style })), dealer: G.dealer, hand: G.hand, sb: G.sb, bb: G.bb, lvl: G.lvl })); } catch (e) { } }
+function save() { if (online()) return; try { if (G) localStorage.setItem('pokerSave', JSON.stringify({ players: G.players.map(p => ({ name: p.name, bot: p.bot, stack: p.stack, style: p.style })), dealer: G.dealer, hand: G.hand, sb: G.sb, bb: G.bb, lvl: G.lvl, variant: G.variant })); } catch (e) { } }
 function load() { try { const d = JSON.parse(localStorage.getItem('pokerSave') || 'null'); if (d && d.players && d.players[0].stack > 0 && d.players.some((p, i) => i && p.stack > 0)) { G = d; return true; } } catch (e) { } return false; }
 const alive = () => G.players.filter(p => p.stack > 0 || p.inHand);
 function nextIdx(i, f) { const n = G.players.length; for (let k = 1; k <= n; k++) { const j = (i + k) % n; if (f(G.players[j], j)) return j; } return -1; }
@@ -203,18 +207,19 @@ async function startHand() {
   if ($('grow').checked && G.hand > 1 && (G.hand - 1) % 10 === 0) { G.sb = Math.round(G.sb * 1.5 / 5) * 5; G.bb = G.sb * 2; log(`⬆️ Ciemne rosną: ${G.sb}/${G.bb}`); toast(`Ciemne rosną: ${G.sb} / ${G.bb}`); }
   for (const p of G.players) { Object.assign(p, { hole: [], bet: 0, total: 0, folded: p.stack <= 0, allin: false, acted: false, inHand: p.stack > 0, act: '', win: false, show: false }); }
   G.dealer = nextIdx(G.dealer, p => p.stack > 0);
-  G.deck = shuffle([...Array(52).keys()]); G.board = []; G.street = 0; G.result = null;
+  G.deck = shuffle([...Array(52).keys()]); G.board = []; G.street = 0; G.result = null; G.muck = []; G.phase = 'bet';
   const inH = G.players.filter(p => p.inHand).length;
   const sbI = inH === 2 ? G.dealer : nextIdx(G.dealer, p => p.inHand), bbI = nextIdx(sbI, p => p.inHand);
   post(sbI, G.sb, 'mała ciemna'); post(bbI, G.bb, 'duża ciemna');
   G.curBet = G.bb; G.minRaise = G.bb; G.lastRaiser = bbI;
-  for (let r = 0; r < 2; r++) for (let k = 1; k <= G.players.length; k++) { const p = G.players[(G.dealer + k) % G.players.length]; if (p.inHand) p.hole.push(G.deck.pop()); }
+  for (let r = 0; r < (isDraw() ? 5 : 2); r++) for (let k = 1; k <= G.players.length; k++) { const p = G.players[(G.dealer + k) % G.players.length]; if (p.inHand) p.hole.push(G.deck.pop()); }
   log(`— Rozdanie ${G.hand} (ciemne ${G.sb}/${G.bb}) —`);
   G.toAct = nextIdx(bbI, p => p.inHand && !p.folded && !p.allin);
   save(); render(true); await sleep(500); loop();
 }
 function post(i, amt, what) { const p = G.players[i], a = Math.min(amt, p.stack); p.stack -= a; p.bet += a; p.total += a; if (!p.stack) p.allin = true; p.act = `${what} ${a}`; }
 const live = () => G.players.filter(p => p.inHand && !p.folded);
+const isDraw = () => G && G.variant === 'draw';
 const canAct = () => G.players.filter(p => p.inHand && !p.folded && !p.allin);
 
 async function loop() {
@@ -222,7 +227,18 @@ async function loop() {
   try {
     while (true) {
       if (live().length === 1) { await finish(); return; }
+      if (G.phase === 'draw') {   // poker klasyczny: wymiana kart, po kolei od gracza za rozdającym
+        const i = nextIdx(G.dealer, q => q.inHand && !q.folded && !q.drew);
+        if (i < 0) { G.phase = 'bet'; G.street = 1; setMsg(''); log('— Druga licytacja —'); G.toAct = nextIdx(G.dealer, q => q.inHand && !q.folded && !q.allin); render(); netSync(); await sleep(400); continue; }
+        G.toAct = i; const p = G.players[i]; render();
+        if (!p.bot) { busy = false; showActions(); if (p.remote) netWaitDraw(i); netSync(); return; }
+        await sleep(600 + rnd(400)); doDraw(i, botDiscard(i)); render(); netSync(); continue;
+      }
       if (roundDone()) {
+        if (isDraw()) {
+          if (G.street === 1) { await finish(); return; }
+          collect(); G.phase = 'draw'; for (const q of G.players) q.drew = false; setMsg('🔄 Wymiana kart'); log('— Wymiana kart —'); render(); netSync(); await sleep(500); continue;
+        }
         if (G.street === 3) { await finish(); return; }
         if (canAct().length <= 1) {   // wszyscy (poza najwyżej jednym) all-in – odkrywamy karty i dokładamy wspólne do końca
           for (const p of live()) p.show = true; collect(); render(); netSync(); while (G.street < 3) { await sleep(900); nextStreet(); render(); netSync(); } await sleep(900);
@@ -247,6 +263,34 @@ function nextStreet() {
   G.street++; G.deck.pop();   // karta spalona
   if (G.street === 1) G.board.push(G.deck.pop(), G.deck.pop(), G.deck.pop()); else G.board.push(G.deck.pop());
   log(['', '🃏 Flop: ', '🃏 Turn: ', '🃏 River: '][G.street] + G.board.map(cardTxt).join(' '));
+}
+function drawCard() { if (!G.deck.length) { G.deck = shuffle(G.muck); G.muck = []; } return G.deck.pop(); }
+function doDraw(i, idx) {   // wymiana kart: idx = pozycje kart do wymiany (max 4)
+  const p = G.players[i]; idx = [...new Set((idx || []).map(Number).filter(x => x >= 0 && x < 5))].slice(0, 4);
+  for (const k of idx) { G.muck.push(p.hole[k]); p.hole[k] = drawCard(); }
+  p.drew = true; p.act = idx.length ? `wymienia ${idx.length}` : 'bez wymiany'; p.drawN = idx.length; log(`${p.name}: ${p.act}`);
+  if (i === ME) drawSel = [];
+}
+function botDiscard(i) {   // komputer: zostawia układ, resztę wymienia
+  const h = G.players[i].hole, v = evalHand(h), cat = handCat(v), cnt = {}; h.forEach(c => cnt[rk(c)] = (cnt[rk(c)] || 0) + 1);
+  if (cat >= 4) return [];
+  if (cat >= 1) return h.map((c, k) => cnt[rk(c)] >= 2 ? -1 : k).filter(k => k >= 0);   // para, dwie pary, trójka – wymień resztę
+  const bs = [0, 0, 0, 0]; h.forEach(c => bs[su(c)]++); const fs = bs.findIndex(n => n === 4);
+  if (fs >= 0) return h.map((c, k) => su(c) === fs ? -1 : k).filter(k => k >= 0);   // 4 do koloru
+  const rs = [...new Set(h.map(rk))].sort((a, b) => a - b);
+  for (let a = 0; a + 3 < rs.length; a++) if (rs[a + 3] - rs[a] === 3) { const keep = rs.slice(a, a + 4); return h.map((c, k) => keep.includes(rk(c)) ? -1 : k).filter(k => k >= 0); }   // 4 do strita
+  const ord = h.map((c, k) => [rk(c), k]).sort((a, b) => b[0] - a[0]);
+  return ord.slice(ord[0][0] === 12 ? 1 : 2).map(x => x[1]).slice(0, 4);   // nic – zostaw 1–2 najwyższe
+}
+function equityDraw(hand, opps, sims) {
+  const used = new Set(hand), rest = []; for (let c = 0; c < 52; c++) if (!used.has(c)) rest.push(c);
+  const me = evalHand(hand); let win = 0;
+  for (let s = 0; s < sims; s++) {
+    shuffle(rest); let lost = false, ties = 0;
+    for (let o = 0; o < opps; o++) { const v = evalHand(rest.slice(o * 5, o * 5 + 5)); if (v > me) { lost = true; break; } if (v === me) ties++; }
+    if (!lost) win += ties ? 1 / (ties + 1) : 1;
+  }
+  return win / sims;
 }
 function doAction(i, a) {
   const p = G.players[i], need = G.curBet - p.bet;
@@ -273,7 +317,7 @@ async function finish() {
     log(`🏆 ${L[0].name} wygrywa ${pot}`); G.result.push({ name: L[0].name, amt: pot, hand: '' });
     setMsg(`🏆 ${L[0].name} wygrywa ${fmt(pot)}`);
   } else {
-    for (const p of L) { p.show = true; p.score = evalHand([...p.hole, ...G.board]); }
+    for (const p of L) { p.show = true; p.score = evalHand(isDraw() ? p.hole : [...p.hole, ...G.board]); }
     // pule główna i boczne
     const levels = [...new Set(G.players.filter(p => p.total > 0 && !p.folded).map(p => p.total))].sort((a, b) => a - b);
     let prev = 0;
@@ -303,13 +347,14 @@ function endGame(won) {
 function botDecide(i) {
   const p = G.players[i], need = G.curBet - p.bet, pot = G.players.reduce((a, q) => a + q.total, 0), opps = live().length - 1;
   const lv = G.lvl, sims = [60, 160, 320][lv];
-  let eq = G.street === 0 ? preflopStr(p.hole) : equity(p.hole, G.board, opps, sims);
-  if (G.street === 0) eq = eq * (opps <= 1 ? 1.25 : opps <= 3 ? 1 : 0.85);
+  let eq = isDraw() ? equityDraw(p.hole, opps, Math.round(sims / 2)) : G.street === 0 ? preflopStr(p.hole) : equity(p.hole, G.board, opps, sims);
+  if (isDraw() && G.street === 0) eq = Math.min(1, eq + 0.08);   // przed wymianą ręka może się poprawić
+  if (G.street === 0 && !isDraw()) eq = eq * (opps <= 1 ? 1.25 : opps <= 3 ? 1 : 0.85);
   const noise = (Math.random() - 0.5) * [0.3, 0.16, 0.08][lv];
   let s = Math.max(0, Math.min(1, eq + noise)) * p.style;
   const odds = need > 0 ? need / (pot + need) : 0;
   const bluff = Math.random() < [0.04, 0.07, 0.09][lv] && G.street > 0;
-  const fairEq = G.street === 0 ? s : s * (1 + 0.1 * opps);   // przy wielu rywalach equity spada – trochę wyrównujemy
+  const fairEq = G.street === 0 && !isDraw() ? s : s * (1 + 0.1 * opps);   // przy wielu rywalach equity spada – trochę wyrównujemy
   const raiseTo = mult => Math.max(G.curBet + G.minRaise, Math.round((G.curBet + pot * mult) / G.bb) * G.bb);
   if (need === 0) {
     if (fairEq > 0.68 || bluff) return { t: 'raise', to: raiseTo(fairEq > 0.85 ? 0.8 : 0.55) };
@@ -327,12 +372,20 @@ function botDecide(i) {
 }
 
 // ===================== gracz =====================
-let raiseVal = 0;
+let raiseVal = 0, drawSel = [];
 function showActions() {
   const A = $('acts'), R = $('raiseRow'); R.style.display = 'none';
   if (G.over) { A.innerHTML = NET.mode === 'guest' ? '<span style="opacity:.7">Koniec gry – czekaj na gospodarza</span>' : NET.mode === 'host' ? `<button class="btn main" onclick="netRestart()">Nowa gra przy tym stole</button>` : `<button class="btn main" onclick="newGame()">Nowa gra</button>`; return; }
   if (G.done) { if (NET.mode === 'guest') { A.innerHTML = '<span style="opacity:.75">Następne rozdanie za chwilę…</span>'; return; } A.innerHTML = `<button class="btn main" id="nextBtn">▶ Następne rozdanie</button>`; $('nextBtn').onclick = () => { clearTimeout(NET.nextT); G.done = false; setMsg(''); startHand(); }; return; }
   const p = G.players[ME];
+  if (isDraw() && G.phase === 'draw') {
+    if (G.toAct === ME && !p.drew && !p.folded && p.inHand) {
+      A.innerHTML = `<span style="width:100%;text-align:center;opacity:.85;font-size:13px">Dotknij karty, które chcesz wymienić (max 4)</span>
+        <button class="btn main" id="dGo">${drawSel.length ? `🔄 Wymień ${drawSel.length}` : '✋ Bez wymiany'}</button>`;
+      $('dGo').onclick = () => drawDo(drawSel.slice()); return;
+    }
+    A.innerHTML = `<span style="opacity:.7">${G.players[G.toAct] && !G.players[G.toAct].drew ? `Wymienia: ${G.players[G.toAct].name}…` : 'Wymiana kart…'}</span>`; return;
+  }
   if ((busy && NET.mode !== 'guest') || G.toAct !== ME || p.folded || p.allin || !p.inHand) { A.innerHTML = p.folded && p.hole && p.hole.length ? '<span style="opacity:.7">Spasowałeś – czekamy na koniec rozdania…</span>' : p.stack <= 0 && !p.inHand ? '<span style="opacity:.7">Nie masz żetonów – oglądasz grę</span>' : G.toAct !== ME && G.players[G.toAct] && !G.done ? `<span style="opacity:.7">Ruch: ${G.players[G.toAct].name}…</span>` : ''; return; }
   const need = G.curBet - p.bet, canRaise = p.stack > need;
   const minTo = Math.min(p.stack + p.bet, G.curBet + G.minRaise), maxTo = p.stack + p.bet;
@@ -353,7 +406,8 @@ function showActions() {
     R.querySelectorAll('[data-v]').forEach(b => b.onclick = () => upd(b.dataset.v));
   };
 }
-function act(a) { if (G.toAct !== ME) return; if (NET.mode === 'guest') { $('acts').innerHTML = ''; $('raiseRow').style.display = 'none'; netSend({ t: 'act', a }); return; } if (busy) return; $('acts').innerHTML = ''; $('raiseRow').style.display = 'none'; doAction(ME, a); render(); loop(); }
+function drawDo(idx) { if (G.toAct !== ME || G.phase !== 'draw') return; $('acts').innerHTML = ''; if (NET.mode === 'guest') { netSend({ t: 'draw', idx }); drawSel = []; return; } if (busy) return; doDraw(ME, idx); render(); loop(); }
+function act(a) { if (G.toAct !== ME || G.phase === 'draw') return; if (NET.mode === 'guest') { $('acts').innerHTML = ''; $('raiseRow').style.display = 'none'; netSend({ t: 'act', a }); return; } if (busy) return; $('acts').innerHTML = ''; $('raiseRow').style.display = 'none'; doAction(ME, a); render(); loop(); }
 
 // ===================== ONLINE (PeerJS, gospodarz liczy grę) =====================
 const NET_PREFIX = 'poker-lagoor-v1-';
@@ -372,6 +426,7 @@ function netWaitAct(i) {   // gracz zdalny ma 45 s na ruch – potem czeka/pasuj
   clearTimeout(NET.actT); const h = G.hand, st = G.street;
   NET.actT = setTimeout(() => { if (!G || G.done || G.toAct !== i || G.hand !== h || G.street !== st || busy) return; const p = G.players[i]; log(`⏰ ${p.name}: czas minął`); doAction(i, { t: G.curBet - p.bet > 0 ? 'fold' : 'call' }); render(); loop(); }, 45000);
 }
+function netWaitDraw(i) { clearTimeout(NET.actT); const h = G.hand; NET.actT = setTimeout(() => { if (!G || G.phase !== 'draw' || G.toAct !== i || G.hand !== h || busy) return; log(`⏰ ${G.players[i].name}: czas minął`); doDraw(i, []); render(); loop(); }, 45000); }
 function netSeatList() {
   return NET.seats.map((st, i) => `<div style="padding:3px 0">${i + 1}. <b>${st.name}</b>${st.kind === 'bot' ? ' 🤖 <small>(komputer – wolne miejsce)</small>' : ''}${i === 0 ? ' 👑' : ''}${i === NET.mySeat ? ' <small>(Ty)</small>' : ''}</div>`).join('');
 }
@@ -447,6 +502,7 @@ function netHostData(conn, d) {
     return;
   }
   const q = NET.seats.findIndex(s => s.conn === conn); if (q < 0) return;
+  if (d.t === 'draw' && NET.started && G && G.phase === 'draw' && G.toAct === q && !busy && !G.players[q].drew) { clearTimeout(NET.actT); doDraw(q, Array.isArray(d.idx) ? d.idx : []); render(); loop(); return; }
   if (d.t === 'act' && NET.started && G && G.toAct === q && !G.done && !busy) {
     const a = d.a || {}; const ok = a.t === 'fold' || a.t === 'call' || (a.t === 'raise' && isFinite(+a.to));
     if (!ok) return; clearTimeout(NET.actT); doAction(q, a.t === 'raise' ? { t: 'raise', to: Math.max(G.curBet + G.minRaise, Math.round(+a.to)) } : { t: a.t }); render(); loop();
@@ -460,7 +516,7 @@ function netHostClose(conn) {
 }
 function netStartMatch() {
   NET.started = true; ME = 0; ovClose(); $('log').innerHTML = '';
-  G = { players: NET.seats.map(st => ({ name: st.name, bot: st.kind === 'bot', remote: st.kind === 'remote', stack: START, style: 0.75 + Math.random() * 0.5 })), dealer: rnd(NET.seats.length), hand: 0, sb: 10, bb: 20, lvl: +$('lvl').value, over: false };
+  G = { players: NET.seats.map(st => ({ name: st.name, bot: st.kind === 'bot', remote: st.kind === 'remote', stack: START, style: 0.75 + Math.random() * 0.5 })), dealer: rnd(NET.seats.length), hand: 0, sb: 10, bb: 20, lvl: +$('lvl').value, over: false, variant: $('variant').value };
   netLobbySend(); netBroadcast({ t: 'start' }); startHand();
 }
 function netRestart() { if (NET.mode !== 'host') return; clearTimeout(NET.nextT); clearTimeout(timer); busy = false; netStartMatch(); }
@@ -510,7 +566,7 @@ function netLeave() {
   setTimeout(() => { try { P && P.destroy(); } catch (e) { } }, 300);
   ovClose(); $('log').innerHTML = ''; localStart();
 }
-function localStart() { ME = 0; if (load()) { $('nBots').value = String(G.players.length - 1); startHand(); } else newGame(); }
+function localStart() { ME = 0; if (load()) { $('nBots').value = String(G.players.length - 1); $('variant').value = G.variant || 'holdem'; startHand(); } else newGame(); }
 function netLink() { return location.origin + location.pathname + '?stol=' + NET.code; }
 async function netShare() {
   const url = netLink(), text = `Zagraj ze mną w pokera! Kod stołu: ${NET.code}`;
@@ -523,6 +579,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setInterval(() => { const P = NET.peer; if (NET.mode === 'host' && (!P || P.destroyed || P.disconnected)) { if (!P || P.destroyed || !netHostLive()) netHostRebuild(); else try { P.reconnect(); } catch (e) { } } }, 12000);
 
 // ===================== wygląd =====================
+function allC(p) { return isDraw() ? p.hole : [...p.hole, ...G.board]; }
 function cardTxt(c) { return RANKS[rk(c)] + SUITS[su(c)]; }
 function cardEl(c, cw, cls = '') {
   if (c == null) return `<div class="card back ${cls}" style="--cw:${cw}px"></div>`;
@@ -532,7 +589,7 @@ function cardEl(c, cw, cls = '') {
 let lastBoard = 0;
 function render(fresh) {
   if (!G) return;
-  $('nBots').style.display = online() ? 'none' : ''; $('netBtn').textContent = online() ? `🌐 ${NET.code}` : '🌐 Online'; $('netBtn').classList.toggle('main', online());
+  $('nBots').style.display = online() ? 'none' : ''; if (G.variant) $('variant').value = G.variant; $('variant').disabled = NET.mode === 'guest'; $('netBtn').textContent = online() ? `🌐 ${NET.code}` : '🌐 Online'; $('netBtn').classList.toggle('main', online());
   const T = $('table'); T.style.top = $('top').offsetHeight + 'px';
   const W = T.clientWidth, meH = $('me').offsetHeight, H = T.clientHeight - meH, narrow = W < 700;
   const cx = W / 2, cy = H / 2 + (narrow ? 8 : 4), rx = Math.min(W * (narrow ? 0.38 : 0.36), 520), ry = Math.min(H * (narrow ? 0.36 : 0.34), 260);
@@ -546,10 +603,10 @@ function render(fresh) {
     const a = n === 2 ? Math.PI / 2 : Math.PI + (Math.PI * (0.08 + 0.84 * k));
     const x = cx + Math.cos(a) * (rx + (narrow ? 6 : 30)), y = cy + Math.sin(a) * (ry + (narrow ? 18 : 34));
     const sx = Math.max(narrow ? 46 : 60, Math.min(W - (narrow ? 46 : 60), x)), sy = Math.max(narrow ? 52 : 58, y);
-    const sc = narrow ? 26 : 34, show = p.show && p.hole.length;
+    const sc = isDraw() ? (narrow ? 22 : 30) : narrow ? 26 : 34, show = p.show && p.hole.length;
     const cls = ['seat', G.toAct === i && !G.done && p.inHand && !p.folded && !p.allin ? 'turn' : '', p.folded && p.inHand !== undefined && p.hole.length ? 'fold' : '', p.stack <= 0 && !p.inHand && !p.win ? 'out' : '', p.win ? 'win' : ''].join(' ');
-    const bestSet = show && G.done && p.win ? bestFive([...p.hole, ...G.board]) : [];
-    html += `<div class="${cls}" style="left:${sx}px;top:${sy}px"><div class="cards">${p.hole.length && !p.folded ? p.hole.map(c => show ? cardEl(c, sc, bestSet.includes(c) ? 'hi' : '') : cardEl(null, sc)).join('') : ''}</div>
+    const bestSet = show && G.done && p.win ? bestFive(allC(p)) : [];
+    html += `<div class="${cls}" style="left:${sx}px;top:${sy}px"><div class="cards${isDraw() ? ' tight' : ''}">${p.hole.length && !p.folded ? p.hole.map(c => show ? cardEl(c, sc, bestSet.includes(c) ? 'hi' : '') : cardEl(null, sc)).join('') : ''}</div>
       <div class="box"><div class="nm">${p.bot ? '🤖' : '👤'} ${p.name}</div><div class="st">💰 ${fmt(p.stack)}</div><div class="act">${p.act || ''}${show && G.done && p.score ? '<br><b style="color:#bff">' + handName(p.score) + '</b>' : ''}</div></div></div>`;
     if (p.bet > 0) { const bx = sx + (cx - sx) * 0.42, by = sy + (cy - sy) * 0.42 + 18; html += `<div class="bet" style="left:${bx}px;top:${by}px"><span class="chip"></span>${fmt(p.bet)}</div>`; }
     if (i === G.dealer) html += `<div class="dealer" style="left:${sx + (narrow ? 40 : 52)}px;top:${sy - 22}px">D</div>`;
@@ -559,18 +616,20 @@ function render(fresh) {
   if (G.dealer === ME) html += `<div class="dealer" style="left:${cx + ccw * 2.2}px;top:${cy + ry - 22}px">D</div>`;
   $('seats').innerHTML = html;
   // wspólne karty
-  const B = $('board'); B.style.left = cx + 'px'; B.style.top = (cy - (narrow ? 6 : 4)) + 'px'; B.style.setProperty('--cw', ccw + 'px');
-  const best = G.done && G.result && me.win !== undefined ? (() => { const w = G.players.find(p => p.win && p.show); return w ? bestFive([...w.hole, ...G.board]) : []; })() : [];
+  const B = $('board'); B.style.display = isDraw() ? 'none' : 'flex'; B.style.left = cx + 'px'; B.style.top = (cy - (narrow ? 6 : 4)) + 'px'; B.style.setProperty('--cw', ccw + 'px');
+  const best = G.done && G.result && me.win !== undefined ? (() => { const w = G.players.find(p => p.win && p.show); return w ? bestFive(allC(w)) : []; })() : [];
   B.innerHTML = [0, 1, 2, 3, 4].map(i => G.board[i] != null ? cardEl(G.board[i], ccw, (i >= lastBoard && !fresh ? 'deal ' : '') + (best.length ? (best.includes(G.board[i]) ? 'hi' : 'dim') : '')) : '<div class="slot"></div>').join('');
   lastBoard = G.board.length;
   const pot = G.players.reduce((a, p) => a + p.total, 0) - G.players.reduce((a, p) => a + p.bet, 0);
   const P = $('pot'); P.style.left = cx + 'px'; P.style.top = (cy - ccw * 0.7 - 26) + 'px'; P.style.display = G.done ? 'none' : ''; P.innerHTML = G.done ? '' : `Pula: ${fmt(pot + G.players.reduce((a, p) => a + p.bet, 0))}`;
   const M = $('msg'); M.style.left = cx + 'px'; M.style.top = (cy + ccw * 0.7 + 26) + 'px';
   // ja
-  const mcw = narrow ? 54 : 66, myBest = me.hole.length && me.hole[0] != null && G.board.length >= 3 && !me.folded ? evalHand([...me.hole, ...G.board]) : null;
-  const myHi = G.done && me.win && me.show ? bestFive([...me.hole, ...G.board]) : [];
+  const mcw = narrow ? 54 : 66, myBest = me.hole.length && me.hole[0] != null && !me.folded && (isDraw() ? me.hole.length === 5 : G.board.length >= 3) ? evalHand(allC(me)) : null;
+  const myHi = G.done && me.win && me.show ? bestFive(allC(me)) : [];
   $('msg').innerHTML = G.msg || '';
-  $('myCards').innerHTML = me.hole.length ? me.hole.map(c => cardEl(c, mcw, (me.folded ? 'dim ' : '') + (myHi.includes(c) ? 'hi' : ''))).join('') : '';
+  const drawing = isDraw() && G.phase === 'draw' && G.toAct === ME && !me.drew && !me.folded && me.inHand;
+  $('myCards').innerHTML = me.hole.length ? me.hole.map((c, k) => cardEl(c, isDraw() ? Math.round(mcw * (narrow ? 0.85 : 1)) : mcw, (me.folded ? 'dim ' : '') + (myHi.includes(c) ? 'hi ' : '') + (drawing && drawSel.includes(k) ? 'sel' : ''))).join('') : '';
+  if (drawing) $('myCards').querySelectorAll('.card').forEach((e, k) => { e.style.cursor = 'pointer'; e.onclick = () => { drawSel = drawSel.includes(k) ? drawSel.filter(x => x !== k) : drawSel.length < 4 ? [...drawSel, k] : drawSel; render(); showActions(); }; });
   $('myInfo').innerHTML = `<div class="nm">${G.toAct === ME && !G.done && !me.folded && me.inHand ? '👉 ' : ''}${me.name}${G.dealer === ME ? ' (D)' : ''}</div><div class="st">💰 ${fmt(me.stack)}</div>
     <div class="hand">${myBest != null ? handName(myBest) : ''}${me.act ? ` · ${me.act}` : ''}</div><div class="hand" style="opacity:.7">Rozdanie ${G.hand} · ciemne ${G.sb}/${G.bb}</div>`;
   $('log').style.bottom = ($('me').offsetHeight + 8) + 'px';
@@ -581,11 +640,12 @@ function logLocal(t) { const L = $('log'); const d = document.createElement('div
 function toast(t, ms = 1800) { const e = $('toast'); e.innerHTML = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', ms); }
 function ovClose() { $('ov').style.display = 'none'; }
 function rules() {
-  $('ovBox').innerHTML = `<h2>❔ Poker – Texas Hold'em</h2>
+  $('ovBox').innerHTML = `<h2>❔ Poker – zasady</h2>
     <p>Każdy dostaje <b>2 karty</b> zakryte. Na stół trafia kolejno 5 kart wspólnych: <b>flop</b> (3), <b>turn</b> (1) i <b>river</b> (1). Z 7 kart (2 swoje + 5 wspólnych) liczy się najlepszy układ 5 kart.</p>
     <p>Przed rozdaniem dwaj gracze za rozdającym (D) wpłacają <b>małą i dużą ciemną</b>. W każdej rundzie licytacji możesz: <b>Pas</b> (rezygnujesz), <b>Czekam / Sprawdzam</b> (wyrównujesz stawkę), <b>Podbijam</b> (podnosisz stawkę – suwak albo szybkie przyciski), <b>All-in</b> (wszystkie żetony).</p>
     <p>Pulę wygrywa najlepszy układ przy odkryciu kart albo ostatni gracz, który nie spasował. Gdy ktoś jest all-in, powstają pule boczne.</p>
     <table>${HAND_N.slice().reverse().map((n, i) => `<tr><td><b>${n}</b></td><td>${['A K D J 10 w jednym kolorze', '5 kolejnych w jednym kolorze', '4 karty jednej wartości', 'trójka + para', '5 kart jednego koloru', '5 kolejnych wartości', '3 karty jednej wartości', 'dwie pary', '2 karty jednej wartości', 'nic z powyższych'][i]}</td></tr>`).join('')}</table>
+    <p><b>🂠 Poker klasyczny (pięciokartowy):</b> każdy dostaje <b>5 kart</b>, nie ma kart wspólnych. Po pierwszej licytacji jest <b>wymiana</b> – dotykasz karty, które chcesz wymienić (najwyżej 4), i dostajesz nowe z talii. Potem druga licytacja i odkrycie kart. Układy są te same.</p>
     <p>Grasz z komputerami, każdy zaczyna z ${START} żetonów. Wygrywasz, gdy zabierzesz wszystkim wszystkie żetony. Ciemne mogą rosnąć co 10 rozdań.</p>
     <p><b>Twoje imię:</b> <input id="nick" maxlength="12" value="${myName()}" style="font:inherit;padding:4px 8px;border-radius:8px;width:150px"></p>
     <button class="btn main" id="okR">OK</button>`;
@@ -594,6 +654,7 @@ function rules() {
 }
 $('newBtn').onclick = () => { if (NET.mode === 'guest') { toast('Nową grę zaczyna gospodarz stołu'); return; } if (NET.mode === 'host') { if (confirm('Zacząć nową grę przy tym stole? Żetony wszystkich wrócą do 1000.')) netRestart(); return; } if (!G || G.over || confirm('Zacząć nową grę? Obecne żetony przepadną.')) newGame(); };
 $('rulesBtn').onclick = rules;
+$('variant').onchange = () => { if (online()) { toast('Odmianę wybiera się przed rozpoczęciem gry przy stole'); $('variant').value = G.variant || 'holdem'; return; } if (!G || G.hand <= 1 || confirm('Zmienić odmianę pokera? Zaczniesz nową grę.')) newGame(); else $('variant').value = G.variant || 'holdem'; };
 $('netBtn').onclick = netDialog;
 $('lvl').onchange = () => { if (G) { G.lvl = +$('lvl').value; save(); } };
 $('nBots').onchange = () => { if (online()) { toast('Przy stole online liczbę miejsc wybiera się przy zakładaniu stołu'); $('nBots').value = String(G.players.length - 1); return; } if (!G || G.hand <= 1 || confirm('Zmienić liczbę przeciwników? Zaczniesz nową grę.')) newGame(); };
@@ -601,7 +662,7 @@ try { $('fast').checked = localStorage.getItem('pokerFast') === '1'; $('fast').o
 addEventListener('resize', () => render(true));
 const JOIN = (new URLSearchParams(location.search).get('stol') || '').toUpperCase();
 if (load()) {
-  $('nBots').value = String(G.players.length - 1); $('lvl').value = String(G.lvl ?? 1);
+  $('nBots').value = String(G.players.length - 1); $('lvl').value = String(G.lvl ?? 1); $('variant').value = G.variant || 'holdem';
   if (!JOIN) toast('Wczytano zapisaną grę'); startHand();
 } else { let first = true; try { first = !localStorage.getItem('pokerNick'); } catch (e) { } newGame(); if (first && !JOIN) rules(); }
 if (/^[A-Z0-9]{5}$/.test(JOIN)) setTimeout(() => { netDialog(); $('netCodeIn').value = JOIN; $('netMsg').textContent = `Zaproszenie do stołu ${JOIN} – wpisz imię i kliknij „Dołącz”.`; history.replaceState(null, '', location.pathname); }, 500);
