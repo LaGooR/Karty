@@ -85,7 +85,7 @@
   <button class="btn" id="rulesBtn">❔ Zasady</button>
   <a class="btn" href="tysiac.html">🃏 Tysiąc</a>
   <a class="btn" href="index.html">🂡 Pasjanse</a>
-  <span id="verTag" style="margin-left:auto;font-size:12px;font-weight:700;color:#ffd54a;opacity:.85">Poker v1.2 · 18.12</span>
+  <span id="verTag" style="margin-left:auto;font-size:12px;font-weight:700;color:#ffd54a;opacity:.85">Poker v1.3 · 18.12</span>
 </div>
 <div id="table">
   <div id="felt"></div>
@@ -203,6 +203,7 @@ async function startHand() {
   if (NET.mode === 'host') { if (G.players.filter(p => p.stack > 0).length <= 1) return endGame(); }
   else { if (G.players[0].stack <= 0) { return endGame(false); } if (!G.players.some((p, i) => i && p.stack > 0)) { return endGame(true); } }
   G.done = false; G.msg = '';
+  for (const p of G.players) if (p.bankIn != null) { p.stack = p.bankIn; delete p.bankIn; }
   G.hand++;
   if ($('grow').checked && G.hand > 1 && (G.hand - 1) % 10 === 0) { G.sb = Math.round(G.sb * 1.5 / 5) * 5; G.bb = G.sb * 2; log(`⬆️ Ciemne rosną: ${G.sb}/${G.bb}`); toast(`Ciemne rosną: ${G.sb} / ${G.bb}`); }
   for (const p of G.players) { Object.assign(p, { hole: [], bet: 0, total: 0, folded: p.stack <= 0, allin: false, acted: false, inHand: p.stack > 0, act: '', win: false, show: false }); }
@@ -332,7 +333,7 @@ async function finish() {
     setMsg(Object.values(byName).map(r => `🏆 ${r.name} wygrywa ${fmt(r.amt)}${r.hand ? ' – ' + r.hand : ''}`).join('<br>'));
   }
   for (const p of G.players) p.inHand = false;
-  G.done = true; save(); render(); showActions(); netSync();
+  G.done = true; save(); bankSave(); render(); showActions(); netSync();
   if (NET.mode === 'host') { clearTimeout(NET.nextT); NET.nextT = setTimeout(() => { if (G && G.done && !G.over) { startHand(); } }, 7000 * speed() / (window.SPD ?? 1)); }
 }
 function endGame(won) {
@@ -414,6 +415,11 @@ const NET_PREFIX = 'poker-lagoor-v1-';
 function netCode() { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c = ''; for (let i = 0; i < 5; i++) c += A[rnd(A.length)]; return c; }
 function netNick() { const n = (($('netNick') && $('netNick').value) || '').trim() || myName(); try { localStorage.setItem('pokerNick', n.slice(0, 12)); } catch (e) { } return n.slice(0, 12); }
 function netPeerOk() { if (typeof Peer === 'undefined') { $('netMsg').textContent = 'Nie udało się załadować modułu online – sprawdź internet i odśwież stronę.'; return false; } return true; }
+// ---------- konto żetonów online: zostaje na tym urządzeniu między grami; przy 0 dostajesz znów 1000 ----------
+function bankGet() { let n = START; try { const v = localStorage.getItem('pokerBank'); if (v != null) n = +v; } catch (e) { } return n > 0 ? Math.round(n) : START; }
+function bankRaw() { try { const v = localStorage.getItem('pokerBank'); return v == null ? null : +v; } catch (e) { return null; } }
+function bankSet(n) { try { localStorage.setItem('pokerBank', String(Math.max(0, Math.round(n)))); } catch (e) { } }
+function bankSave() { if (online() && G && NET.started && G.players[ME]) bankSet(G.players[ME].stack); }
 function netSend(d) { try { if (NET.hostConn && NET.hostConn.open) NET.hostConn.send(d); } catch (e) { } }
 function netBroadcast(d) { if (NET.mode !== 'host') return; for (const st of NET.seats) if (st.kind === 'remote' && st.conn && st.conn.open) try { st.conn.send(d); } catch (e) { } }
 function netView(seat) {   // co widzi gracz na miejscu seat (bez cudzych kart i talii)
@@ -428,13 +434,14 @@ function netWaitAct(i) {   // gracz zdalny ma 45 s na ruch – potem czeka/pasuj
 }
 function netWaitDraw(i) { clearTimeout(NET.actT); const h = G.hand; NET.actT = setTimeout(() => { if (!G || G.phase !== 'draw' || G.toAct !== i || G.hand !== h || busy) return; log(`⏰ ${G.players[i].name}: czas minął`); doDraw(i, []); render(); loop(); }, 45000); }
 function netSeatList() {
-  return NET.seats.map((st, i) => `<div style="padding:3px 0">${i + 1}. <b>${st.name}</b>${st.kind === 'bot' ? ' 🤖 <small>(komputer – wolne miejsce)</small>' : ''}${i === 0 ? ' 👑' : ''}${i === NET.mySeat ? ' <small>(Ty)</small>' : ''}</div>`).join('');
+  return NET.seats.map((st, i) => `<div style="padding:3px 0">${i + 1}. <b>${st.name}</b>${st.kind === 'bot' ? ' 🤖 <small>(komputer – wolne miejsce)</small>' : st.chips ? ` <small style="color:#ffe08a">💰 ${fmt(st.chips)}</small>` : ''}${i === 0 ? ' 👑' : ''}${i === NET.mySeat ? ' <small>(Ty)</small>' : ''}</div>`).join('');
 }
 function netDialog() {
   if (online()) { netLobbyView(); return; }
   $('ovBox').innerHTML = `<h2>🌐 Poker przez internet</h2>
     <p style="text-align:center">Jedna osoba zakłada stół i wysyła kod (albo link), reszta dołącza. Wolne miejsca zajmują komputery.</p>
     <p style="text-align:center"><b>Twoje imię:</b> <input id="netNick" maxlength="12" value="${myName().replace(/"/g, '')}" style="font:inherit;padding:5px 8px;border-radius:8px;width:150px"></p>
+    <p style="text-align:center">💰 Twoje żetony na grę online: <b style="color:#ffe08a">${fmt(bankGet())}</b>${bankRaw() === 0 ? ' <small>(miałeś 0 – dostajesz nowe 1000)</small>' : ''}<br><small style="opacity:.75">Żetony zostają na tym urządzeniu między grami. Gdy spadną do 0, przy następnym stole dostajesz znów 1000.</small></p>
     <div style="display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin:8px 0">
       <div style="background:rgba(0,0,0,.2);border-radius:14px;padding:10px 14px"><b>Załóż stół</b><br><br>Miejsc: <select id="netN" class="btn">${[2, 3, 4, 5, 6].map(n => `<option ${n === 6 ? 'selected' : ''}>${n}</option>`).join('')}</select><br><br><button class="btn main" id="netH">Załóż stół</button></div>
       <div style="background:rgba(0,0,0,.2);border-radius:14px;padding:10px 14px"><b>Dołącz do stołu</b><br><br><input id="netCodeIn" maxlength="5" placeholder="KOD" style="font:inherit;font-weight:800;letter-spacing:3px;text-transform:uppercase;padding:6px 8px;border-radius:8px;width:110px"><br><br><button class="btn main" id="netJoin">Dołącz</button></div>
@@ -462,14 +469,14 @@ function netLobbyView() {
   $('netLeave').onclick = () => { if (confirm(host ? 'Zamknąć stół? Wszyscy zostaną rozłączeni.' : 'Wyjść ze stołu?')) netLeave(); };
 }
 function netStatus(t) { NET.status = t; if ($('netMsg')) $('netMsg').textContent = t; }
-function netLobbySend() { netBroadcast({ t: 'lobby', seats: NET.seats.map(s => ({ name: s.name, kind: s.kind === 'bot' ? 'bot' : 'human' })), code: NET.code, started: NET.started }); }
+function netLobbySend() { netBroadcast({ t: 'lobby', seats: NET.seats.map(s => ({ name: s.name, kind: s.kind === 'bot' ? 'bot' : 'human', chips: s.kind === 'bot' ? 0 : s.chips })), code: NET.code, started: NET.started }); }
 // ---------- gospodarz ----------
 function netHost(n) {
   if (!netPeerOk()) return;
   clearTimeout(timer); busy = false;
   NET.mode = 'host'; NET.n = n; NET.code = netCode(); NET.started = false; NET.mySeat = 0; NET.status = 'Zakładam stół…';
   const names = shuffle(BOT_NAMES.slice());
-  NET.seats = [{ name: netNick(), kind: 'local' }]; for (let i = 1; i < n; i++) NET.seats.push({ name: names[i], kind: 'bot' });
+  NET.seats = [{ name: netNick(), kind: 'local', chips: bankGet() }]; for (let i = 1; i < n; i++) NET.seats.push({ name: names[i], kind: 'bot', chips: START });
   netStatus('Zakładam stół…'); netHostPeer(false);
 }
 function netHostLive() { return NET.seats.some(st => st.kind === 'remote' && st.conn && st.conn.open); }
@@ -494,8 +501,9 @@ function netHostData(conn, d) {
     const free = NET.seats.findIndex((s, i) => i > 0 && s.kind === 'bot' && (!NET.started || (G && G.players[i].stack > 0)));
     if (free < 0) return conn.send({ t: 'reject', why: NET.started ? 'Gra trwa i nie ma wolnego miejsca.' : 'Stół jest pełny.' });
     const name = String(d.name || 'Gracz').slice(0, 12);
-    NET.seats[free] = { name, kind: 'remote', conn };
-    if (NET.started && G) { Object.assign(G.players[free], { name, bot: false, remote: true }); log(`👤 ${name} siada do stołu (przejmuje żetony komputera)`); }
+    const chips = Math.max(1, Math.round(+d.chips || START));
+    NET.seats[free] = { name, kind: 'remote', conn, chips };
+    if (NET.started && G) { const P = G.players[free]; Object.assign(P, { name, bot: false, remote: true }); if (P.inHand) P.bankIn = chips; else P.stack = chips; log(`👤 ${name} siada do stołu ze swoimi żetonami (${fmt(chips)})`); }
     conn.send({ t: 'welcome', seat: free, code: NET.code });
     netLobbySend(); if (!NET.started && $('ov').style.display === 'flex') netLobbyView();
     if (NET.started) { netSync(); render(); }
@@ -510,16 +518,16 @@ function netHostData(conn, d) {
 }
 function netHostClose(conn) {
   const q = NET.seats.findIndex(s => s.conn === conn); if (q < 0) return;
-  const name = NET.seats[q].name; NET.seats[q] = { name, kind: 'bot' };
+  const name = NET.seats[q].name; NET.seats[q] = { name, kind: 'bot', chips: START };
   if (NET.started && G) { Object.assign(G.players[q], { bot: true, remote: false, style: 1 }); log(`📴 ${name} rozłączył się – jego miejsce prowadzi komputer`); if (G.toAct === q && !busy && !G.done) loop(); netSync(); render(); }
   netLobbySend(); if (!NET.started && $('ov').style.display === 'flex') netLobbyView();
 }
 function netStartMatch() {
   NET.started = true; ME = 0; ovClose(); $('log').innerHTML = '';
-  G = { players: NET.seats.map(st => ({ name: st.name, bot: st.kind === 'bot', remote: st.kind === 'remote', stack: START, style: 0.75 + Math.random() * 0.5 })), dealer: rnd(NET.seats.length), hand: 0, sb: 10, bb: 20, lvl: +$('lvl').value, over: false, variant: $('variant').value };
+  G = { players: NET.seats.map((st, i) => ({ name: st.name, bot: st.kind === 'bot', remote: st.kind === 'remote', stack: st.kind === 'bot' ? START : i === 0 ? bankGet() : (st.chips || START), style: 0.75 + Math.random() * 0.5 })), dealer: rnd(NET.seats.length), hand: 0, sb: 10, bb: 20, lvl: +$('lvl').value, over: false, variant: $('variant').value };
   netLobbySend(); netBroadcast({ t: 'start' }); startHand();
 }
-function netRestart() { if (NET.mode !== 'host') return; clearTimeout(NET.nextT); clearTimeout(timer); busy = false; netStartMatch(); }
+function netRestart() { if (NET.mode !== 'host') return; NET.seats[0].chips = bankGet(); NET.seats.forEach((st, i) => { if (i && st.kind === 'remote' && G) st.chips = G.players[i].stack > 0 ? G.players[i].stack : START; }); clearTimeout(NET.nextT); clearTimeout(timer); busy = false; netStartMatch(); }
 // ---------- gość ----------
 function netJoin(code) {
   if (!netPeerOk()) return;
@@ -529,7 +537,7 @@ function netJoin(code) {
   peer.on('open', () => {
     const conn = peer.connect(NET_PREFIX + code, { reliable: true }); NET.hostConn = conn;
     const to = setTimeout(() => { if (NET.mode !== 'guest' && $('netMsg')) $('netMsg').textContent = 'Nie ma stołu o takim kodzie (albo gospodarz jest offline – musi mieć grę otwartą i włączony ekran).'; }, 12000);
-    conn.on('open', () => conn.send({ t: 'hello', name: nick }));
+    conn.on('open', () => conn.send({ t: 'hello', name: nick, chips: bankGet() }));
     conn.on('data', d => { clearTimeout(to); netGuestData(d); });
     conn.on('close', () => netHostGone());
   });
@@ -547,7 +555,7 @@ function netGuestData(d) {
   if (d.t === 'log') { logLocal(d.text); return; }
   if (d.t === 'closed') { netHostGone(true); return; }
   if (d.t === 'state') {
-    const was = G; G = d.G; ME = d.seat; NET.started = true;
+    const was = G; G = d.G; ME = d.seat; NET.started = true; if (G.done) bankSave();
     if ($('ov').style.display === 'flex' && !G.over && $('netStart') === null && $('netLeave')) ovClose();
     render(!was); showActions();
     if (G.over && !NET.overShown) { NET.overShown = true; endGame(); } else if (!G.over) NET.overShown = false;
@@ -560,6 +568,7 @@ function netHostGone(closed) {
   $('ov').style.display = 'flex';
 }
 function netLeave() {
+  if (G && G.done) bankSave();
   if (NET.mode === 'host') netBroadcast({ t: 'closed' });
   clearTimeout(NET.actT); clearTimeout(NET.nextT); clearTimeout(timer); busy = false;
   const P = NET.peer; NET.peer = null; NET.mode = 'local'; NET.started = false; NET.seats = []; ME = 0;
@@ -646,6 +655,7 @@ function rules() {
     <p>Pulę wygrywa najlepszy układ przy odkryciu kart albo ostatni gracz, który nie spasował. Gdy ktoś jest all-in, powstają pule boczne.</p>
     <table>${HAND_N.slice().reverse().map((n, i) => `<tr><td><b>${n}</b></td><td>${['A K D J 10 w jednym kolorze', '5 kolejnych w jednym kolorze', '4 karty jednej wartości', 'trójka + para', '5 kart jednego koloru', '5 kolejnych wartości', '3 karty jednej wartości', 'dwie pary', '2 karty jednej wartości', 'nic z powyższych'][i]}</td></tr>`).join('')}</table>
     <p><b>🂠 Poker klasyczny (pięciokartowy):</b> każdy dostaje <b>5 kart</b>, nie ma kart wspólnych. Po pierwszej licytacji jest <b>wymiana</b> – dotykasz karty, które chcesz wymienić (najwyżej 4), i dostajesz nowe z talii. Potem druga licytacja i odkrycie kart. Układy są te same.</p>
+    <p><b>🌐 Online:</b> każdy ma swoje konto żetonów zapisane na swoim urządzeniu – po grze zostaje Ci tyle, ile wygrałeś, i z tym siadasz do następnego stołu. Gdy spadniesz do 0, przy następnym stole dostajesz znów 1000. (Żetony liczą się po każdym zakończonym rozdaniu.)</p>
     <p>Grasz z komputerami, każdy zaczyna z ${START} żetonów. Wygrywasz, gdy zabierzesz wszystkim wszystkie żetony. Ciemne mogą rosnąć co 10 rozdań.</p>
     <p><b>Twoje imię:</b> <input id="nick" maxlength="12" value="${myName()}" style="font:inherit;padding:4px 8px;border-radius:8px;width:150px"></p>
     <button class="btn main" id="okR">OK</button>`;
