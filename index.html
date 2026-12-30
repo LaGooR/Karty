@@ -145,7 +145,7 @@ window.addEventListener('keydown',e=>{
 })();
 </script>
   <select id="gameSel" class="btn" style="padding:5px 8px;min-width:240px" title="Wybierz grę">
-    <option value="osiem">🃏 Pasjans 8 kolumn</option><option value="klondike">♠ Klondike</option><option value="freecell">🅿️ FreeCell</option><option value="spider">🕷️ Pająk</option><option value="yukon">♟️ Szachownica (Yukon)</option><option value="forty">🦹 Czterdziestu złodziei</option><option value="lucie">🌸 Ogród (La Belle Lucie)</option><option value="golf">⛳ Golf</option><option value="tripeaks">🏔️ TriPeaks</option><option value="pyramid">🔺 Piramida</option><option value="alaska">❄ Alaska</option><option value="towers">♜ Wieże morskie</option><option value="eightoff">♦ Osiem schowków</option><option value="spiderette">🕷 Mały Pająk</option><option value="simon">♛ Prosty Szymon</option><option value="tysiac">🃏 Tysiąc – z komputerem ↗</option><option value="poker">♠ Poker – Texas Hold'em ↗</option>
+    <option value="osiem">🃏 Pasjans 8 kolumn</option><option value="klondike">♠ Klondike</option><option value="freecell">🅿️ FreeCell</option><option value="spider">🕷️ Pająk</option><option value="yukon">♟️ Szachownica (Yukon)</option><option value="forty">🦹 Czterdziestu złodziei</option><option value="lucie">🌸 Ogród (La Belle Lucie)</option><option value="golf">⛳ Golf</option><option value="tripeaks">🏔️ TriPeaks</option><option value="pyramid">🔺 Piramida</option><option value="alaska">❄ Alaska</option><option value="towers">♜ Wieże morskie</option><option value="eightoff">♦ Osiem schowków</option><option value="spiderette">🕷 Mały Pająk</option><option value="simon">♛ Prosty Szymon</option><option value="tysiac">🃏 Tysiąc – z komputerem ↗</option><option value="makao">♣ Makao – z komputerem ↗</option><option value="poker">♠ Poker – Texas Hold'em ↗</option>
   </select>
   <span id="osiemBar" style="display:contents">
   <button class="btn" id="easyBtn">Łatwy (1 karta)</button>
@@ -1728,7 +1728,7 @@ function switchGame(g) {
   else if (!H2 || H2.game !== g) {dealing2=false;newGame2(g);}
   else { layout2(); render2(true); }
 }
-$('gameSel').onchange = () => { $('gameSel').blur(); if ($('gameSel').value === 'tysiac') { $('gameSel').value = menuGame(ACTIVE); location.href = 'tysiac.html'; return; } if ($('gameSel').value === 'poker') { $('gameSel').value = menuGame(ACTIVE); location.href = 'poker.html'; return; } switchGame(rememberedGame($('gameSel').value)); };
+$('gameSel').onchange = () => { $('gameSel').blur(); if ($('gameSel').value === 'tysiac') { $('gameSel').value = menuGame(ACTIVE); location.href = 'tysiac.html'; return; } if ($('gameSel').value === 'makao') { $('gameSel').value = menuGame(ACTIVE); location.href = 'makao.html'; return; } if ($('gameSel').value === 'poker') { $('gameSel').value = menuGame(ACTIVE); location.href = 'poker.html'; return; } switchGame(rememberedGame($('gameSel').value)); };
 // wspólne przyciski: działają dla wybranej gry
 $('newBtn').onclick = () => ACTIVE === 'osiem' ? newGame() : newGame2(ACTIVE, H2 && H2.game === ACTIVE ? H2.opt : null);
 $('againBtn').onclick = $('newBtn').onclick;
